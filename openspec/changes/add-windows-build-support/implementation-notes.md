@@ -33,12 +33,16 @@
 | `ctest --test-dir build --output-on-failure` | 同上 | **3/3 通过**：`core_rules` 0.16s、`progress_save` 0.20s、`ui_walkthrough` 41.96s | 同上 |
 | `FIREWORKS_SCREENSHOTS=build/shots QT_QPA_PLATFORM=offscreen ./build/test_ui.exe` | 同上 | 生成 24 张 PNG；重复一次到 `build/shots2`，`diff <(ls shots) <(ls shots2)` 结果一致 | 同上 |
 | 目视核对界面截图 | `build/shots/02-level-one-start.png`、`04-level-one-settlement.png`、`24-level-three-preference.png` | 中文、`¥` 数值、长文案、按钮禁用态均完整，无裁切或重叠 | 同上 |
-| 工作流 YAML 解析校验 | — | **未执行**：用于解析的命令被本机执行策略拦截（`import yaml` 不可用，重试被拒）。文件语法仅经人工核对，未获得解析器证据 | — |
+| 工作流 YAML 解析校验 | — | 本机解析命令被执行策略拦截（`import yaml` 不可用）。后由 GitHub 实际解析并执行了工作流，语法与触发条件成立（见下两行） | — |
+| GitHub Actions 第 1 次运行（Windows build） | PR 分支 `change/add-windows-build-support`，run 1 | **失败**：`Configure` 步骤报 `No CMAKE_CXX_COMPILER could be found`。63 个已装包中只有 `cc-libs`/`libgcc`/`libstdc++`，缺 `mingw-w64-ucrt-x86_64-gcc`。已修：工作流与 README 均补装 `gcc` | 2026-12-08 15:05Z（本地 23:05），rev `c4dd74c` |
+| GitHub Actions 第 1 次运行（macOS build） | 同上，run 1 | **取消**，无日志产物（导出包为空）。取消原因未能从日志判定 | 同上 |
 
 ## Verification Reminders
 
 - **4.4 与 5.3 未完成**：两条都需要推送到 GitHub 后由 CI 给出结论。4.4 的目标是确认两个工作流首次运行通过；5.3 的目标是确认 macOS 侧未回归（`if(APPLE)` 分支只有在 macOS 上才被执行，本机无法覆盖）。
-- **工作流未经解析器验证**：`.github/workflows/*.yml` 的语法与 action 输入名（`cache`、`msystem`、`update`、`install`）仅按文档核对，未经解析或运行验证。若 `setup-msys2` 不识别 `cache` 输入，该输入会被忽略，不影响运行但会失去缓存收益；若首次 CI 失败，优先怀疑此处。
+- **工作流已由 GitHub 解析通过**：run 1 表明 YAML 语法、`on` 触发条件、`msystem`/`update`/`cache`/`install` 输入均被 `setup-msys2@v2` 正常接受（缓存键已生成并命中），此前对输入名的疑虑可以排除。
+- **已修复的缺口**：首次 CI 暴露 `gcc` 未安装导致 `No CMAKE_CXX_COMPILER`。本机因系统早已存在 g++ 而未能发现此缺口。工作流与 README 均已补上 `mingw-w64-ucrt-x86_64-gcc`，并注明 `qt6-base` 只带运行时库。修复后尚未重新运行 CI。
+- **macOS run 1 被取消**：无日志，取消原因未判定（非失败）。需重新运行后才有 macOS 侧证据，5.3 仍待验证。
 - **CI 未固定 MSYS2 快照日期**：design 中提到「固定安装版本而非始终取最新」，实际保留了默认最新快照，因为无法在本机确认可用的快照标识。若 CI 出现依赖漂移导致失败，改为 `release: <YYYY-MM-DD>` 固定。
 - **截图基线曾被误判**：首次统计得到 17 张，实为运行被提前中断的不完整结果；完整运行稳定产出 24 张。比较截图数量时请以 24 为基线。
 - **字体回退未在 macOS 上实测**：`cjkFamilies` 首项仍为 `PingFang SC`，理论上 macOS 观感不变，但本机无 macOS 环境，未取得 macOS 截图对比。

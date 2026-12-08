@@ -26,7 +26,9 @@ brew install cmake qt
 
 - Windows 10 或更新版本（验证环境：Windows + MSYS2 UCRT64）
 - [MSYS2](https://www.msys2.org/)，使用其中的 **MSYS2 UCRT64** 环境
-- CMake ≥ 3.21、Ninja、Qt ≥ 6.5 均由 MSYS2 提供（验证组合：CMake 4.5.1、Ninja 1.13.2、Qt 6.12.1、g++ 16.2.0）
+- MinGW-w64 的 g++ 编译器，以及 CMake ≥ 3.21、Ninja、Qt ≥ 6.5，均由 MSYS2 提供（验证组合：g++ 16.2.0、CMake 4.5.1、Ninja 1.13.2、Qt 6.12.1）
+
+注意 `qt6-base` 只带 `gcc-libs` 等运行时库，不含编译器本身，因此 `gcc` 需要单独安装。
 
 **安装依赖前必须先做全量升级。** MSYS2 是滚动发行版，只装新包而不做 `pacman -Syu`，会得到链接旧版依赖的 CMake：进程启动即退出，返回码 127，且不打印任何错误，表现为“命令没有反应”。
 
@@ -35,7 +37,8 @@ brew install cmake qt
 ```bash
 pacman -Sy --needed msys2-keyring   # 先更新密钥环，避免验签失败
 pacman -Syu                         # 全量升级；若提示关闭终端，重开后再次执行
-pacman -S --needed mingw-w64-ucrt-x86_64-cmake \
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc \
+                   mingw-w64-ucrt-x86_64-cmake \
                    mingw-w64-ucrt-x86_64-ninja \
                    mingw-w64-ucrt-x86_64-qt6-base
 ```
