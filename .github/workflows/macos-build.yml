@@ -1,0 +1,36 @@
+name: macOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Homebrew downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: homebrew-${{ runner.os }}-${{ hashFiles('.github/workflows/macos-build.yml') }}
+          restore-keys: |
+            homebrew-${{ runner.os }}-
+
+      - name: Install Qt
+        run: brew install cmake qt
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -1,6 +1,6 @@
 # 分拣小店 · 烟花铺（Fireworks Shop Demo）
 
-一个可独立试玩的 macOS 桌面 Demo：接顾客订单，把彩球分拣成烟花，按成品顺序燃放并结算收入；用赚到的钱购买工作台灯牌或星形烟花，在下一单看见变化。
+一个可独立试玩的桌面 Demo（macOS / Windows）：接顾客订单，把彩球分拣成烟花，按成品顺序燃放并结算收入；用赚到的钱购买工作台灯牌或星形烟花，在下一单看见变化。
 
 - C++17 + Qt 6 Widgets + CMake
 - 标准 C++ 游戏规则与 Qt 界面分离
@@ -9,19 +9,53 @@
 
 ## 环境要求
 
-- macOS 13 或更新版本（本机验证：macOS 27.2.1 / Apple Silicon）
+两个平台均已实测：各自从空目录完成一次配置、构建与全量测试。
+
+### macOS
+
+- macOS 13 或更新版本（验证环境：macOS 27.2.1 / Apple Silicon）
 - Xcode Command Line Tools（`xcode-select --install`）
 - CMake ≥ 3.21
-- Qt ≥ 6.5（本机验证：Qt 6.12.1，Homebrew）
+- Qt ≥ 6.5（验证环境：Qt 6.12.1，Homebrew）
 
 ```bash
 brew install cmake qt
 ```
 
-## 构建与运行
+### Windows
+
+- Windows 10 或更新版本（验证环境：Windows + MSYS2 UCRT64）
+- [MSYS2](https://www.msys2.org/)，使用其中的 **MSYS2 UCRT64** 环境
+- CMake ≥ 3.21、Ninja、Qt ≥ 6.5 均由 MSYS2 提供（验证组合：CMake 4.5.1、Ninja 1.13.2、Qt 6.12.1、g++ 16.2.0）
+
+**安装依赖前必须先做全量升级。** MSYS2 是滚动发行版，只装新包而不做 `pacman -Syu`，会得到链接旧版依赖的 CMake：进程启动即退出，返回码 127，且不打印任何错误，表现为“命令没有反应”。
+
+在 MSYS2 UCRT64 终端中依次执行：
 
 ```bash
-# 在仓库根目录
+pacman -Sy --needed msys2-keyring   # 先更新密钥环，避免验签失败
+pacman -Syu                         # 全量升级；若提示关闭终端，重开后再次执行
+pacman -S --needed mingw-w64-ucrt-x86_64-cmake \
+                   mingw-w64-ucrt-x86_64-ninja \
+                   mingw-w64-ucrt-x86_64-qt6-base
+```
+
+安装后确认：
+
+```bash
+cmake --version                 # 应输出 cmake version x.y.z
+ls /ucrt64/lib/cmake/Qt6        # 应能看到 Qt6Config.cmake 等文件
+```
+
+若 `cmake --version` 没有任何输出，追加 `echo "exit=$?"` 查看返回码；返回 127 表示缺少运行时依赖库，通常源于跳过了 `pacman -Syu`。
+
+## 构建与运行
+
+以下命令均在仓库根目录执行。启动后直接进入订单台，新档余额为 `¥0`，只开放第一关。
+
+### macOS
+
+```bash
 cmake -S . -B build \
   -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" \
   -DCMAKE_BUILD_TYPE=Release
@@ -32,9 +66,30 @@ open build/fireworks_shop.app
 # ./build/fireworks_shop.app/Contents/MacOS/fireworks_shop
 ```
 
-启动后直接进入订单台。新档余额为 `¥0`，只开放第一关。
+### Windows
+
+在 **MSYS2 UCRT64** 终端中执行，路径使用 `/d/...` 形式的挂载路径：
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+产物是单个可执行文件 `build/fireworks_shop.exe`（非 Apple 平台不生成应用包）。启动方式有三种：
+
+1. 在 MSYS2 UCRT64 终端中运行：`./build/fireworks_shop.exe`
+2. 若已把 `C:\msys64\ucrt64\bin` 加入系统 PATH，可直接双击 `build\fireworks_shop.exe`
+3. 需要分发给未安装 MSYS2 的机器时，先部署依赖库再连同整个目录分发：
+
+```bash
+windeployqt --release build/fireworks_shop.exe
+```
+
+所需动态库（`Qt6Core`、`Qt6Gui`、`Qt6Widgets` 及 MinGW 运行时）位于 `C:\msys64\ucrt64\bin`。该目录既不在 PATH、也没有部署依赖库时，直接双击会提示找不到 `Qt6Widgets.dll`。
 
 ## 运行测试
+
+两个平台使用同一条命令。Windows 下请在 MSYS2 UCRT64 终端中执行。
 
 ```bash
 ctest --test-dir build --output-on-failure
@@ -48,15 +103,19 @@ CTest 包含三组测试：
 | `progress_save` | 存档缺失、版本字段、JSON 往返、损坏存档、写入失败与重试、失败不破坏旧档 |
 | `ui_walkthrough` | 真实 Qt 控件上的接单、选中 / 非法落点、三关行走、灯牌 / 星形两条消费路径、结算、存档恢复、连点与失败重试 |
 
-`ui_walkthrough` 默认使用 offscreen 平台，不弹出窗口；需要在本机真实 Cocoa 窗口中重放并生成截图时：
+`ui_walkthrough` 默认使用 offscreen 平台，不弹出窗口；需要在真实窗口中重放并生成截图时按平台执行：
 
 ```bash
+# macOS
 QT_QPA_PLATFORM=cocoa \
 FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
 ./build/tests/test_ui
+
+# Windows（MSYS2 UCRT64 终端，默认使用 windows 平台，会弹出窗口）
+FIREWORKS_SCREENSHOTS="$PWD/build/shots" ./build/test_ui.exe
 ```
 
-截图会写入 `build/screenshots`（CTest）或上面指定的目录，可用于核对演示状态。
+截图会写入 `build/screenshots`（CTest）或上面指定的目录，可用于核对演示状态。注意测试可执行文件的位置随生成器不同：Windows 下直接生成在 `build/` 根目录（`build/test_ui.exe`），不在 `build/tests/` 子目录中。
 
 ## 玩法与操作
 
@@ -73,11 +132,16 @@ FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
 ### 0. 准备新档
 
 ```bash
+# macOS
 rm -f "$HOME/Library/Application Support/FireworksShop/FireworksShopDemo/progress.json"
 open build/fireworks_shop.app
+
+# Windows（MSYS2 UCRT64 终端）
+rm -f "$APPDATA/FireworksShop/FireworksShopDemo/progress.json"
+./build/fireworks_shop.exe
 ```
 
-订单台应显示余额 `¥0`，只有第一关可接。存档路径由 Qt `QStandardPaths::AppDataLocation` 决定，组织名 / 应用名在 `src/app/main.cpp` 中设置。
+订单台应显示余额 `¥0`，只有第一关可接。存档路径由 Qt `QStandardPaths::AppDataLocation` 决定，组织名 / 应用名在 `src/app/main.cpp` 中设置：macOS 落在 `~/Library/Application Support/`，Windows 落在 `%APPDATA%\`（即 `C:\Users\<用户名>\AppData\Roaming\FireworksShop\FireworksShopDemo\progress.json`）。
 
 ### 1. 第一关：两发烟花
 
@@ -173,10 +237,14 @@ openspec/changes/archive/2026-12-08-fireworks-shop-demo/   # 变更提案、设�
 
 ## 常见问题
 
-**CMake 找不到 Qt**：确认 `brew --prefix qt` 正常，并显式传入 `-DCMAKE_PREFIX_PATH`。
+**CMake 找不到 Qt（macOS）**：确认 `brew --prefix qt` 正常，并显式传入 `-DCMAKE_PREFIX_PATH`。
+
+**`cmake` 命令没有输出、也没有任何反应（Windows）**：用 `cmake --version; echo "exit=$?"` 查看返回码。返回 127 表示缺少运行时依赖库，通常是安装依赖时跳过了 `pacman -Syu`；执行全量升级后再重装 CMake 即可。
+
+**双击 exe 提示找不到 `Qt6Widgets.dll`（Windows）**：`C:\msys64\ucrt64\bin` 不在系统 PATH 中。改在 MSYS2 UCRT64 终端里运行，或执行 `windeployqt --release build/fireworks_shop.exe` 部署依赖库。
 
 **想从头演示**：删除上面的 `progress.json`，重新启动即回到新档。
 
-**无图形环境运行测试**：`ctest` 已为 UI 测试设置 `QT_QPA_PLATFORM=offscreen`。真实窗口重放使用 `QT_QPA_PLATFORM=cocoa`。
+**无图形环境运行测试**：`ctest` 已为 UI 测试设置 `QT_QPA_PLATFORM=offscreen`，Windows 同样适用。真实窗口重放见「运行测试」一节的分平台命令。
 
-**应用窗口没有出现**：直接从终端运行 `./build/fireworks_shop.app/Contents/MacOS/fireworks_shop` 查看 Qt 错误输出；确认 Homebrew Qt 与构建时的 `CMAKE_PREFIX_PATH` 一致。
+**应用窗口没有出现**：直接从终端运行可执行文件查看 Qt 错误输出——macOS 为 `./build/fireworks_shop.app/Contents/MacOS/fireworks_shop`，Windows 为 `./build/fireworks_shop.exe`；确认 Qt 与构建时使用的一致。

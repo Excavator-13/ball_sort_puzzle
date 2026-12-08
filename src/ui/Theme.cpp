@@ -4,6 +4,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
+#include <QStringList>
 
 #include <cmath>
 
@@ -114,22 +115,46 @@ QString orderTypeName(OrderType type) {
                                          : QStringLiteral("普通单");
 }
 
+// 字体族按平台惯例排列：macOS 苹方 → Windows 雅黑 → 其它常见中文无衬线。
+// Qt 按顺序命中第一个可用字体族；全部不可用时退回 setStyleHint 指定的通用族。
+const QStringList cjkFamilies{
+    QStringLiteral("PingFang SC"),
+    QStringLiteral("Hiragino Sans GB"),
+    QStringLiteral("Microsoft YaHei"),
+    QStringLiteral("Noto Sans CJK SC"),
+    QStringLiteral("Source Han Sans SC"),
+    QStringLiteral("sans-serif"),
+};
+
+const QStringList latinFamilies{
+    QStringLiteral("Avenir Next"),
+    QStringLiteral("Helvetica Neue"),
+    QStringLiteral("Segoe UI"),
+    QStringLiteral("Arial"),
+    QStringLiteral("sans-serif"),
+};
+
 QFont displayFont(int pixelSize, int weight) {
-    QFont font(QStringLiteral("PingFang SC"));
+    QFont font;
+    font.setFamilies(cjkFamilies);
+    font.setStyleHint(QFont::SansSerif);
     font.setPixelSize(pixelSize);
     font.setWeight(static_cast<QFont::Weight>(weight));
     return font;
 }
 
 QFont bodyFont(int pixelSize, int weight) {
-    QFont font(QStringLiteral("PingFang SC"));
+    QFont font;
+    font.setFamilies(cjkFamilies);
+    font.setStyleHint(QFont::SansSerif);
     font.setPixelSize(pixelSize);
     font.setWeight(static_cast<QFont::Weight>(weight));
     return font;
 }
 
 QFont numericFont(int pixelSize, int weight) {
-    QFont font(QStringLiteral("Avenir Next"));
+    QFont font;
+    font.setFamilies(latinFamilies);
     font.setStyleHint(QFont::SansSerif);
     font.setPixelSize(pixelSize);
     font.setWeight(static_cast<QFont::Weight>(weight));
