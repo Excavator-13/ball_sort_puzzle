@@ -35,7 +35,8 @@
 | 目视核对界面截图 | `build/shots/02-level-one-start.png`、`04-level-one-settlement.png`、`24-level-three-preference.png` | 中文、`¥` 数值、长文案、按钮禁用态均完整，无裁切或重叠 | 同上 |
 | 工作流 YAML 解析校验 | — | 本机解析命令被执行策略拦截（`import yaml` 不可用）。后由 GitHub 实际解析并执行了工作流，语法与触发条件成立（见下两行） | — |
 | GitHub Actions 第 1 次运行（Windows build） | PR 分支 `change/add-windows-build-support`，run 1 | **失败**：`Configure` 步骤报 `No CMAKE_CXX_COMPILER could be found`。63 个已装包中只有 `cc-libs`/`libgcc`/`libstdc++`，缺 `mingw-w64-ucrt-x86_64-gcc`。已修：工作流与 README 均补装 `gcc` | 2026-12-08 15:05Z（本地 23:05），rev `c4dd74c` |
-| GitHub Actions 第 1 次运行（macOS build） | 同上，run 1 | **取消**，无日志产物（导出包为空）。取消原因未能从日志判定 | 同上 |
+| GitHub Actions 第 2 次运行（Windows build） | PR 分支，run 2 | **成功**：38/38 构建，`ctest` 3/3 通过（`core_rules` 0.02s、`progress_save` 0.03s、`ui_walkthrough` 43.78s）。运行器 `GitHub Actions 1000000003`，9 步，耗时约 3 分钟 | 2026-12-08 15:12Z，rev `324634b` |
+| GitHub Actions 第 2 次运行（macOS build） | 同上，run 2 | **取消**：`runner_name` 为空、`steps` 为空，创建后 1 秒内结束，说明从未分配到运行器。GitHub 平台状态页当时为 All Systems Operational，排除平台事故。已改 `runs-on: macos-14` → `macos-latest` 并加 `workflow_dispatch`，待重新运行确认 | 同上 |
 
 ## Verification Reminders
 
