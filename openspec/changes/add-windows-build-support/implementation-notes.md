@@ -6,7 +6,7 @@
 - Implementation roots: `D:\AI_Projects\VScode\C++\ball_sort_puzzle`
 - Updated: 2026-12-08 22:46 +0800
 - Implementation revision: `93e42a1`，工作区有未提交改动（`CMakeLists.txt`、`README.md`、`src/ui/Theme.cpp` 已修改；`.github/`、`openspec/changes/add-windows-build-support/` 未跟踪）
-- Progress: 15/17 任务完成；4.4 与 5.3 依赖推送到 GitHub 后的 CI 与 macOS 环境，本机无法执行
+- Progress: 17/17 任务完成
 
 ## Implementation Map
 
@@ -36,17 +36,18 @@
 | 工作流 YAML 解析校验 | — | 本机解析命令被执行策略拦截（`import yaml` 不可用）。后由 GitHub 实际解析并执行了工作流，语法与触发条件成立（见下两行） | — |
 | GitHub Actions 第 1 次运行（Windows build） | PR 分支 `change/add-windows-build-support`，run 1 | **失败**：`Configure` 步骤报 `No CMAKE_CXX_COMPILER could be found`。63 个已装包中只有 `cc-libs`/`libgcc`/`libstdc++`，缺 `mingw-w64-ucrt-x86_64-gcc`。已修：工作流与 README 均补装 `gcc` | 2026-12-08 15:05Z（本地 23:05），rev `c4dd74c` |
 | GitHub Actions 第 2 次运行（Windows build） | PR 分支，run 2 | **成功**：38/38 构建，`ctest` 3/3 通过（`core_rules` 0.02s、`progress_save` 0.03s、`ui_walkthrough` 43.78s）。运行器 `GitHub Actions 1000000003`，9 步，耗时约 3 分钟 | 2026-12-08 15:12Z，rev `324634b` |
-| GitHub Actions 第 2 次运行（macOS build） | 同上，run 2 | **取消**：`runner_name` 为空、`steps` 为空，创建后 1 秒内结束，说明从未分配到运行器。GitHub 平台状态页当时为 All Systems Operational，排除平台事故。已改 `runs-on: macos-14` → `macos-latest` 并加 `workflow_dispatch`，待重新运行确认 | 同上 |
+| GitHub Actions 第 3 次运行（Windows build） | PR 分支，run 3 | **成功**（推送 `1292f7e` 后自动重跑） | 2026-12-08 15:20Z，rev `1292f7e` |
+| GitHub Actions 第 3 次运行（macOS build） | 同上，run 3，运行器 `macos-latest` | **成功**：构建 100%，`ctest` 3/3 通过（`core_rules` 0.15s、`progress_save` 0.05s、`ui_walkthrough` 47.20s）。日志显示产物为 `fireworks_shop.app/Contents/MacOS/fireworks_shop`，确认 `if(APPLE)` 分支仍产出应用包，macOS 打包行为未变 | 同上 |
 
 ## Verification Reminders
 
-- **4.4 与 5.3 未完成**：两条都需要推送到 GitHub 后由 CI 给出结论。4.4 的目标是确认两个工作流首次运行通过；5.3 的目标是确认 macOS 侧未回归（`if(APPLE)` 分支只有在 macOS 上才被执行，本机无法覆盖）。
+- **4.4 与 5.3 已具备证据**：run 3 中 Windows 与 macOS 两个工作流均 `success`，macOS 侧构建产出 `fireworks_shop.app`，据此回填两条任务。判断依据是 CI 日志与 GitHub API 的运行结论，独立复核时请以日志为准。
 - **工作流已由 GitHub 解析通过**：run 1 表明 YAML 语法、`on` 触发条件、`msystem`/`update`/`cache`/`install` 输入均被 `setup-msys2@v2` 正常接受（缓存键已生成并命中），此前对输入名的疑虑可以排除。
-- **已修复的缺口**：首次 CI 暴露 `gcc` 未安装导致 `No CMAKE_CXX_COMPILER`。本机因系统早已存在 g++ 而未能发现此缺口。工作流与 README 均已补上 `mingw-w64-ucrt-x86_64-gcc`，并注明 `qt6-base` 只带运行时库。修复后尚未重新运行 CI。
-- **macOS run 1 被取消**：无日志，取消原因未判定（非失败）。需重新运行后才有 macOS 侧证据，5.3 仍待验证。
+- **已修复的缺口**：首次 CI 暴露 `gcc` 未安装导致 `No CMAKE_CXX_COMPILER`。本机因系统早已存在 g++ 而未能发现此缺口。工作流与 README 均已补上 `mingw-w64-ucrt-x86_64-gcc`，并注明 `qt6-base` 只带运行时库；run 2 与 run 3 已确认修复有效。
+- **macOS 运行器标签曾是取消原因**：run 1 与 run 2 均在创建后 1 秒内被取消，`runner_name` 与 `steps` 均为空，说明任务从未分配到运行器；GitHub 状态页当时为 All Systems Operational，排除平台事故。判断为 `macos-14` 标签无可匹配机器，改为 `macos-latest` 后 run 3 正常启动并成功。结论基于对照实验，未取得 GitHub 官方对标签状态的说明。
 - **CI 未固定 MSYS2 快照日期**：design 中提到「固定安装版本而非始终取最新」，实际保留了默认最新快照，因为无法在本机确认可用的快照标识。若 CI 出现依赖漂移导致失败，改为 `release: <YYYY-MM-DD>` 固定。
 - **截图基线曾被误判**：首次统计得到 17 张，实为运行被提前中断的不完整结果；完整运行稳定产出 24 张。比较截图数量时请以 24 为基线。
-- **字体回退未在 macOS 上实测**：`cjkFamilies` 首项仍为 `PingFang SC`，理论上 macOS 观感不变，但本机无 macOS 环境，未取得 macOS 截图对比。
+- **macOS 侧只验证了构建与测试，未做观感比对**：CI 的 `ui_walkthrough` 检查行为，不断言像素；Font 回退在 macOS 上的实际排版未取得截图对比。`cjkFamilies` 首项仍为 `PingFang SC`，预期观感不变。
 - **`sans-serif` 作为字体族名的行为未单独验证**：Qt 对通用族名的解析依赖平台字体数据库，实际生效的兜底是 `setStyleHint(QFont::SansSerif)`。
 - **`ucrt64\bin` 位于系统 PATH 是本机能直接双击运行的隐式条件**，README 已显式写出，但 CI 与协作者机器状态未验证。
 - 无阻塞性环境问题遗留。
