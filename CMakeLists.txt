@@ -40,17 +40,25 @@ add_library(fireworks_ui STATIC
 target_link_libraries(fireworks_ui PUBLIC fireworks_core fireworks_persistence Qt6::Widgets)
 target_include_directories(fireworks_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-qt_add_executable(fireworks_shop MACOSX_BUNDLE
-    src/app/main.cpp
-)
+if(APPLE)
+    qt_add_executable(fireworks_shop MACOSX_BUNDLE
+        src/app/main.cpp
+    )
+else()
+    qt_add_executable(fireworks_shop
+        src/app/main.cpp
+    )
+endif()
 target_link_libraries(fireworks_shop PRIVATE fireworks_ui)
 
-set_target_properties(fireworks_shop PROPERTIES
-    MACOSX_BUNDLE_BUNDLE_NAME "FireworksShop"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "com.fireworksshop.demo"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-)
+if(APPLE)
+    set_target_properties(fireworks_shop PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "FireworksShop"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.fireworksshop.demo"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    )
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
