@@ -112,13 +112,13 @@ CTest 包含三组测试：
 # macOS
 QT_QPA_PLATFORM=cocoa \
 FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
-./build/tests/test_ui
+./build/test_ui
 
 # Windows（MSYS2 UCRT64 终端，默认使用 windows 平台，会弹出窗口）
 FIREWORKS_SCREENSHOTS="$PWD/build/shots" ./build/test_ui.exe
 ```
 
-截图会写入 `build/screenshots`（CTest）或上面指定的目录，可用于核对演示状态。注意测试可执行文件的位置随生成器不同：Windows 下直接生成在 `build/` 根目录（`build/test_ui.exe`），不在 `build/tests/` 子目录中。
+截图会写入 `build/screenshots`（CTest）或上面指定的目录，可用于核对演示状态。测试可执行文件与主程序一样输出到构建根目录（`build/test_ui`、`build/test_ui.exe`）：`CMakeLists.txt` 中的 `qt_standard_project_setup()` 会把运行时输出目录设为构建根目录，与使用的生成器无关，两个平台一致。
 
 ## 玩法与操作
 
