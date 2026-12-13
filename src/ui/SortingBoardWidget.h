@@ -25,6 +25,10 @@ public:
     SortingSession* session() const { return session_; }
     void setLampOwned(bool owned);
     bool lampOwned() const { return lamp_; }
+    void setWoodOwned(bool owned);
+    bool woodOwned() const { return wood_; }
+    void setRedGoldWrapper(bool owned);
+    bool redGoldWrapper() const { return redGold_; }
 
     void refresh();
     void animateMove(const MoveResult& result);
@@ -69,6 +73,8 @@ private:
 
     SortingSession* session_ = nullptr;
     bool lamp_ = false;
+    bool wood_ = false;
+    bool redGold_ = false;
 
     QVariantAnimation moveAnimation_;
     QTimer completionTimer_;

@@ -1,6 +1,7 @@
 #include "core/Board.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace fireworks {
@@ -56,11 +57,55 @@ const char* colorName(Color color) {
     return "none";
 }
 
+const char* shapeCode(FireworkShape shape) {
+    switch (shape) {
+        case FireworkShape::Default:
+            return "default";
+        case FireworkShape::Circle:
+            return "circle";
+        case FireworkShape::Star:
+            return "star";
+        case FireworkShape::Text:
+            return "text";
+    }
+    return "default";
+}
+
+std::optional<FireworkShape> shapeFromCode(const std::string& code) {
+    if (code == "default") {
+        return FireworkShape::Default;
+    }
+    if (code == "circle") {
+        return FireworkShape::Circle;
+    }
+    if (code == "star") {
+        return FireworkShape::Star;
+    }
+    if (code == "text") {
+        return FireworkShape::Text;
+    }
+    return std::nullopt;
+}
+
 bool BoardState::operator==(const BoardState& other) const {
     return tubes == other.tubes && completionOrder == other.completionOrder;
 }
 
-SortingSession::SortingSession(Puzzle puzzle) : puzzle_(std::move(puzzle)) {
+bool RunSnapshot::operator==(const RunSnapshot& other) const {
+    return level == other.level && type == other.type &&
+           challenges == other.challenges && locked == other.locked &&
+           elapsedMs == other.elapsedMs && moves == other.moves &&
+           tubeShapes == other.tubeShapes;
+}
+
+SortingSession::SortingSession(Puzzle puzzle, ChallengeOptions challenges,
+                               ChallengeClock::NowFn now)
+    : puzzle_(std::move(puzzle)),
+      challenges_(challenges),
+      clock_(std::move(now)) {
+    if (!puzzle_.offersOrderChallenge) {
+        challenges_.ordered = false;
+    }
     if (puzzle_.colorCount <= 0) {
         std::set<Color> colors;
         for (const Tube& tube : puzzle_.initialTubes) {
@@ -72,8 +117,21 @@ SortingSession::SortingSession(Puzzle puzzle) : puzzle_(std::move(puzzle)) {
         }
         puzzle_.colorCount = static_cast<int>(colors.size());
     }
+    resetState();
+}
+
+void SortingSession::resetState() {
     state_.tubes = puzzle_.initialTubes;
+    state_.completionOrder.clear();
     initial_ = state_;
+    history_.clear();
+    moves_.clear();
+    tubeShapes_.clear();
+    selected_ = -1;
+    delivered_ = false;
+    locked_ = false;
+    paused_ = false;
+    clock_.reset();
 }
 
 bool SortingSession::isTubeComplete(int index) const {
@@ -144,6 +202,20 @@ void SortingSession::appendCompletionIfNeeded(int tubeIndex, Color color) {
     }
 }
 
+bool SortingSession::applyMove(int from, int to) {
+    if (!isLegalTarget(from, to)) {
+        return false;
+    }
+    history_.push_back(state_);
+    const Color ball = state_.tubes[static_cast<std::size_t>(from)].back();
+    state_.tubes[static_cast<std::size_t>(from)].pop_back();
+    state_.tubes[static_cast<std::size_t>(to)].push_back(ball);
+    moves_.push_back(MoveRecord{from, to});
+    appendCompletionIfNeeded(to, ball);
+    selected_ = -1;
+    return true;
+}
+
 MoveResult SortingSession::clickTube(int index) {
     MoveResult result;
     if (delivered_ || index < 0 || index >= static_cast<int>(state_.tubes.size())) {
@@ -155,6 +227,12 @@ MoveResult SortingSession::clickTube(int index) {
             return result;
         }
         selected_ = index;
+        if (!locked_) {
+            // The first valid pick locks the challenge choice and starts the
+            // clock; both only happen once, and a restart unlocks them again.
+            locked_ = true;
+            refreshClock();
+        }
         result.kind = MoveResult::Kind::Selected;
         result.to = index;
         return result;
@@ -172,14 +250,12 @@ MoveResult SortingSession::clickTube(int index) {
         return result;
     }
 
-    history_.push_back(state_);
     const int from = selected_;
     const Color ball = state_.tubes[static_cast<std::size_t>(from)].back();
-    state_.tubes[static_cast<std::size_t>(from)].pop_back();
-    state_.tubes[static_cast<std::size_t>(index)].push_back(ball);
-    selected_ = -1;
-
-    appendCompletionIfNeeded(index, ball);
+    if (!applyMove(from, index)) {
+        return result;
+    }
+    refreshClock();
 
     result.kind = MoveResult::Kind::Moved;
     result.from = from;
@@ -201,7 +277,12 @@ bool SortingSession::undo() {
     }
     state_ = history_.back();
     history_.pop_back();
+    if (!moves_.empty()) {
+        moves_.pop_back();
+    }
     selected_ = -1;
+    pruneTubeShapes();
+    refreshClock();
     return true;
 }
 
@@ -211,7 +292,14 @@ bool SortingSession::restart() {
     }
     state_ = initial_;
     history_.clear();
+    moves_.clear();
+    tubeShapes_.clear();
     selected_ = -1;
+    // Restart returns to the preparation phase but keeps the selected
+    // challenges so they can be edited before the next first pick.
+    locked_ = false;
+    paused_ = false;
+    clock_.reset();
     return true;
 }
 
@@ -225,18 +313,18 @@ bool SortingSession::isSolved() const {
     return static_cast<int>(state_.completionOrder.size()) == puzzle_.colorCount;
 }
 
-PreferenceStatus SortingSession::preferenceStatus() const {
-    if (!puzzle_.hasPreference()) {
-        return PreferenceStatus::NotApplicable;
+OrderChallengeStatus SortingSession::orderChallengeStatus() const {
+    if (!puzzle_.offersOrderChallenge || !challenges_.ordered) {
+        return OrderChallengeStatus::NotApplicable;
     }
 
     const std::vector<Color>& order = state_.completionOrder;
     if (order.empty()) {
-        return PreferenceStatus::Pending;
+        return OrderChallengeStatus::Pending;
     }
 
     if (order.front() != Color::Red) {
-        return PreferenceStatus::Conflict;
+        return OrderChallengeStatus::Conflict;
     }
 
     const bool bluePlaced =
@@ -244,17 +332,17 @@ PreferenceStatus SortingSession::preferenceStatus() const {
     if (bluePlaced && static_cast<int>(order.size()) < puzzle_.colorCount) {
         // Blue must be the final firework; making it early is already a
         // conflict even if everything else is still unsorted.
-        return PreferenceStatus::Conflict;
+        return OrderChallengeStatus::Conflict;
     }
 
     if (static_cast<int>(order.size()) >= puzzle_.colorCount) {
         if (order.front() == Color::Red && order.back() == Color::Blue) {
-            return PreferenceStatus::Met;
+            return OrderChallengeStatus::Met;
         }
-        return PreferenceStatus::Conflict;
+        return OrderChallengeStatus::Conflict;
     }
 
-    return PreferenceStatus::Pending;
+    return OrderChallengeStatus::Pending;
 }
 
 bool SortingSession::canDeliver() const {
@@ -266,12 +354,176 @@ std::optional<DeliveryResult> SortingSession::deliver() {
         return std::nullopt;
     }
     // Mark first: any repeated click during animation must not pay twice.
+    clock_.stop();
     delivered_ = true;
     DeliveryResult result;
     result.baseReward = puzzle_.baseReward;
-    result.tip = preferenceMet() ? puzzle_.preferenceTip : 0;
-    result.total = result.baseReward + result.tip;
+    result.timedChallenge = challenges_.timed;
+    result.timedMet = challenges_.timed && !timedOut();
+    result.timingTip = result.timedMet ? puzzle_.challengeTip : 0;
+    result.orderedChallenge = challenges_.ordered;
+    result.orderedMet = orderChallengeStatus() == OrderChallengeStatus::Met;
+    result.orderTip = result.orderedMet ? puzzle_.challengeTip : 0;
     return result;
+}
+
+bool SortingSession::setChallenges(const ChallengeOptions& options) {
+    if (!canChangeChallenges()) {
+        return false;
+    }
+    challenges_ = options;
+    if (!puzzle_.offersOrderChallenge) {
+        challenges_.ordered = false;
+    }
+    refreshClock();
+    return true;
+}
+
+int SortingSession::timeLimitSeconds() const {
+    return challengeTimeLimitSeconds(puzzle_.level, challenges_);
+}
+
+int SortingSession::elapsedSeconds() const {
+    return static_cast<int>((elapsedMs() + 999) / 1000);
+}
+
+bool SortingSession::timedOut() const {
+    if (!challenges_.timed) {
+        return false;
+    }
+    return elapsedMs() > static_cast<long long>(timeLimitSeconds()) * 1000;
+}
+
+void SortingSession::pauseClock() {
+    paused_ = true;
+    clock_.stop();
+}
+
+void SortingSession::resumeClock() {
+    paused_ = false;
+    refreshClock();
+}
+
+void SortingSession::refreshClock() {
+    const bool shouldRun =
+        challenges_.timed && locked_ && !delivered_ && !paused_ && !isSolved();
+    if (shouldRun) {
+        clock_.start();
+    } else {
+        clock_.stop();
+    }
+}
+
+bool SortingSession::setTubeShape(int tubeIndex, FireworkShape shape) {
+    if (delivered_ || !isTubeComplete(tubeIndex)) {
+        return false;
+    }
+    if (shape == FireworkShape::Default) {
+        tubeShapes_.erase(tubeIndex);
+    } else {
+        tubeShapes_[tubeIndex] = shape;
+    }
+    return true;
+}
+
+FireworkShape SortingSession::tubeShape(int tubeIndex) const {
+    const auto found = tubeShapes_.find(tubeIndex);
+    return found == tubeShapes_.end() ? FireworkShape::Default : found->second;
+}
+
+int SortingSession::completedTubeFor(Color color) const {
+    for (int index = 0; index < static_cast<int>(state_.tubes.size()); ++index) {
+        const Tube& tube = state_.tubes[static_cast<std::size_t>(index)];
+        if (isTubeComplete(index) && !tube.empty() && tube.front() == color) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+void SortingSession::pruneTubeShapes() {
+    for (auto it = tubeShapes_.begin(); it != tubeShapes_.end();) {
+        if (!isTubeComplete(it->first)) {
+            it = tubeShapes_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool SortingSession::replayMoves(const std::vector<MoveRecord>& moves) {
+    for (const MoveRecord& move : moves) {
+        if (!applyMove(move.from, move.to)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool SortingSession::restoreRun(const RunSnapshot& snapshot) {
+    if (delivered_ || snapshot.level != puzzle_.level ||
+        snapshot.type != puzzle_.type) {
+        return false;
+    }
+
+    state_ = initial_;
+    state_.completionOrder.clear();
+    history_.clear();
+    moves_.clear();
+    tubeShapes_.clear();
+    selected_ = -1;
+    clock_.reset();
+    paused_ = false;
+
+    challenges_ = snapshot.challenges;
+    if (!puzzle_.offersOrderChallenge) {
+        challenges_.ordered = false;
+    }
+
+    if (!replayMoves(snapshot.moves)) {
+        state_ = initial_;
+        state_.completionOrder.clear();
+        history_.clear();
+        moves_.clear();
+        tubeShapes_.clear();
+        selected_ = -1;
+        return false;
+    }
+    locked_ = snapshot.locked || !moves_.empty();
+
+    for (const TubeShapeRecord& record : snapshot.tubeShapes) {
+        if (record.tube < 0 ||
+            record.tube >= static_cast<int>(state_.tubes.size())) {
+            return false;
+        }
+        if (record.shape == FireworkShape::Default) {
+            continue;
+        }
+        if (!isTubeComplete(record.tube)) {
+            return false;
+        }
+        tubeShapes_[record.tube] = record.shape;
+    }
+
+    clock_.restoreElapsedMs(snapshot.elapsedMs);
+    refreshClock();
+    return true;
+}
+
+RunSnapshot SortingSession::snapshot() const {
+    RunSnapshot snapshot;
+    snapshot.level = puzzle_.level;
+    snapshot.type = puzzle_.type;
+    snapshot.challenges = challenges_;
+    snapshot.locked = locked_;
+    snapshot.elapsedMs = elapsedMs();
+    snapshot.moves = moves_;
+    snapshot.tubeShapes.reserve(tubeShapes_.size());
+    for (const auto& entry : tubeShapes_) {
+        snapshot.tubeShapes.push_back(
+            TubeShapeRecord{entry.first, entry.second});
+    }
+    return snapshot;
 }
 
 }  // namespace fireworks

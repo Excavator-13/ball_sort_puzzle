@@ -23,6 +23,8 @@ QString money(int amount);
 QString levelTitle(int level);
 QString levelSubtitle(int level);
 QString orderTypeName(OrderType type);
+QString shapeName(FireworkShape shape);
+QString challengeTimingName(int elapsedSeconds, int limitSeconds);
 
 QFont displayFont(int pixelSize, int weight = QFont::Bold);
 QFont bodyFont(int pixelSize, int weight = QFont::Normal);

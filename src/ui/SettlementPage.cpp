@@ -27,20 +27,45 @@ void clearLayout(QLayout* layout) {
         if (QWidget* widget = item->widget()) {
             widget->deleteLater();
         }
+        if (QLayout* child = item->layout()) {
+            clearLayout(child);
+            delete child;
+        }
         delete item;
     }
 }
 
-QLabel* makeOrderChip(Color color, int sequence, bool big = false) {
-    auto* chip = new QLabel(QStringLiteral("%1  %2").arg(sequence).arg(colorNameZh(color)));
+QLabel* makeOrderChip(const FireworkShot& shot, int sequence) {
+    auto* chip = new QLabel(
+        QStringLiteral("%1 %2 · %3").arg(sequence).arg(colorNameZh(shot.color),
+                                                      shapeName(shot.shape)));
     chip->setObjectName(QStringLiteral("settlementChip%1").arg(sequence));
     chip->setAlignment(Qt::AlignCenter);
     chip->setStyleSheet(
         QStringLiteral("color:#150e0c; background-color:%1; border-radius:10px; "
-                       "padding:5px 10px; font-weight:700; font-size:%2px;")
-            .arg(colorHex(color))
-            .arg(big ? 14 : 12));
+                       "padding:5px 9px; font-weight:700; font-size:12px;")
+            .arg(colorHex(shot.color)));
     return chip;
+}
+
+QString tipText(bool selected, bool met, int tip) {
+    if (!selected) {
+        return QStringLiteral("未选挑战");
+    }
+    if (!met) {
+        return QStringLiteral("未达成");
+    }
+    return QStringLiteral("+%1").arg(money(tip));
+}
+
+void styleTip(QLabel* label, bool selected, bool met) {
+    if (!selected) {
+        label->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:15px; font-weight:600;"));
+    } else if (met) {
+        label->setStyleSheet(QStringLiteral("color:#9be7b2; font-size:15px; font-weight:600;"));
+    } else {
+        label->setStyleSheet(QStringLiteral("color:#9b8467; font-size:15px; font-weight:600;"));
+    }
 }
 
 }  // namespace
@@ -52,20 +77,19 @@ SettlementPage::SettlementPage(QWidget* parent) : QWidget(parent) {
 
 void SettlementPage::buildUi() {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(32, 24, 32, 26);
-    root->setSpacing(14);
+    root->setContentsMargins(30, 22, 30, 24);
+    root->setSpacing(12);
 
     auto* header = new QVBoxLayout();
-    header->setSpacing(4);
+    header->setSpacing(3);
     auto* eyebrow = makeLabel(QStringLiteral("ORDER DELIVERED  ·  SHOW TIME"), "caption");
     eyebrow->setStyleSheet(QStringLiteral("color:#d99a55; letter-spacing:2px;"));
     header->addWidget(eyebrow);
     auto* title = makeLabel(QStringLiteral("交货成功，烟花升空"), "settlementTitle");
-    title->setObjectName(QStringLiteral("settlementTitle"));
     title->setStyleSheet(
-        QStringLiteral("font-size:30px; font-weight:700; color:#fff5e9;"));
+        QStringLiteral("font-size:29px; font-weight:700; color:#fff5e9;"));
     header->addWidget(title);
-    subtitle_ = makeLabel(QStringLiteral("烟花按本局成品顺序燃放，收入已经记到账上。"), "muted");
+    subtitle_ = makeLabel(QStringLiteral("烟花按本局编排燃放，收入已经记到账上。"), "muted");
     header->addWidget(subtitle_);
     root->addLayout(header);
 
@@ -94,10 +118,10 @@ void SettlementPage::buildUi() {
 
     auto* summary = new QFrame();
     summary->setObjectName(QStringLiteral("card"));
-    summary->setFixedWidth(360);
+    summary->setFixedWidth(372);
     auto* summaryLayout = new QVBoxLayout(summary);
-    summaryLayout->setContentsMargins(22, 20, 22, 20);
-    summaryLayout->setSpacing(10);
+    summaryLayout->setContentsMargins(20, 18, 20, 18);
+    summaryLayout->setSpacing(9);
 
     summaryLayout->addWidget(makeLabel(QStringLiteral("本单结算"), "sectionTitle"));
     orderLabel_ = makeLabel(QString(), "settlementOrderLabel");
@@ -107,8 +131,8 @@ void SettlementPage::buildUi() {
     auto* rewardBox = new QFrame();
     rewardBox->setObjectName(QStringLiteral("softPanel"));
     auto* rewardLayout = new QVBoxLayout(rewardBox);
-    rewardLayout->setContentsMargins(16, 12, 16, 12);
-    rewardLayout->setSpacing(7);
+    rewardLayout->setContentsMargins(14, 10, 14, 10);
+    rewardLayout->setSpacing(6);
     auto* baseRow = new QHBoxLayout();
     baseRow->addWidget(makeLabel(QStringLiteral("基础报酬"), "muted"));
     baseRow->addStretch(1);
@@ -116,16 +140,20 @@ void SettlementPage::buildUi() {
     baseLabel_->setStyleSheet(QStringLiteral("color:#f0dec9; font-size:15px; font-weight:600;"));
     baseRow->addWidget(baseLabel_);
     rewardLayout->addLayout(baseRow);
-    auto* tipRowWidget = new QWidget();
-    auto* tipRow = new QHBoxLayout(tipRowWidget);
-    tipRow->setContentsMargins(0, 0, 0, 0);
-    tipRow->addWidget(makeLabel(QStringLiteral("偏好小费"), "muted"));
-    tipRow->addStretch(1);
-    tipLabel_ = makeLabel(QStringLiteral("+¥0"), "settlementTipLabel");
-    tipLabel_->setStyleSheet(QStringLiteral("color:#9be7b2; font-size:15px; font-weight:600;"));
-    tipRow->addWidget(tipLabel_);
-    rewardLayout->addWidget(tipRowWidget);
-    tipRowWidget_ = tipRowWidget;
+
+    auto* timingRow = new QHBoxLayout();
+    timingRow->addWidget(makeLabel(QStringLiteral("限时小费"), "muted"));
+    timingRow->addStretch(1);
+    timingLabel_ = makeLabel(QStringLiteral("未选挑战"), "settlementTimingLabel");
+    timingRow->addWidget(timingLabel_);
+    rewardLayout->addLayout(timingRow);
+
+    auto* orderTipRow = new QHBoxLayout();
+    orderTipRow->addWidget(makeLabel(QStringLiteral("顺序小费"), "muted"));
+    orderTipRow->addStretch(1);
+    orderTipLabel_ = makeLabel(QStringLiteral("未选挑战"), "settlementTipLabel");
+    orderTipRow->addWidget(orderTipLabel_);
+    rewardLayout->addLayout(orderTipRow);
     summaryLayout->addWidget(rewardBox);
 
     auto* balanceRow = new QHBoxLayout();
@@ -133,15 +161,15 @@ void SettlementPage::buildUi() {
     balanceRow->addStretch(1);
     balanceLabel_ = makeLabel(QStringLiteral("¥0"), "settlementBalanceLabel");
     balanceLabel_->setStyleSheet(
-        QStringLiteral("color:#f3b35b; font-size:28px; font-weight:700;"));
+        QStringLiteral("color:#f3b35b; font-size:27px; font-weight:700;"));
     balanceRow->addWidget(balanceLabel_);
     summaryLayout->addLayout(balanceRow);
 
     auto* orderTitleRow = new QHBoxLayout();
-    orderTitleRow->addWidget(makeLabel(QStringLiteral("燃放顺序"), "sectionTitle"));
+    orderTitleRow->addWidget(makeLabel(QStringLiteral("燃放编排"), "sectionTitle"));
     orderTitleRow->addStretch(1);
-    completionSummary_ = makeLabel(QStringLiteral("红 → 蓝"), "settlementOrderSummary");
-    completionSummary_->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:12px;"));
+    completionSummary_ = makeLabel(QStringLiteral("无成品"), "settlementOrderSummary");
+    completionSummary_->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:11px;"));
     orderTitleRow->addWidget(completionSummary_);
     summaryLayout->addLayout(orderTitleRow);
 
@@ -149,23 +177,38 @@ void SettlementPage::buildUi() {
     chipContainer_->setObjectName(QStringLiteral("settlementChips"));
     chipLayout_ = new QHBoxLayout(chipContainer_);
     chipLayout_->setContentsMargins(0, 0, 0, 0);
-    chipLayout_->setSpacing(6);
+    chipLayout_->setSpacing(5);
     summaryLayout->addWidget(chipContainer_);
 
     summaryLayout->addStretch(1);
 
     auto* buttons = new QVBoxLayout();
-    buttons->setSpacing(8);
+    buttons->setSpacing(7);
+    nextButton_ = new QPushButton(QStringLiteral("接下一单"));
+    nextButton_->setObjectName(QStringLiteral("settlementNextButton"));
+    nextButton_->setProperty("accent", true);
+    nextButton_->setMinimumHeight(46);
+    nextButton_->setCursor(Qt::PointingHandCursor);
+    connect(nextButton_, &QPushButton::clicked, this, &SettlementPage::nextRequested);
+    buttons->addWidget(nextButton_);
+
     auto* shopButton = new QPushButton(QStringLiteral("去外观商店"));
     shopButton->setObjectName(QStringLiteral("settlementShopButton"));
-    shopButton->setProperty("accent", true);
-    shopButton->setMinimumHeight(48);
+    shopButton->setMinimumHeight(42);
     shopButton->setCursor(Qt::PointingHandCursor);
     connect(shopButton, &QPushButton::clicked, this, &SettlementPage::shopRequested);
     buttons->addWidget(shopButton);
-    auto* deskButton = new QPushButton(QStringLiteral("回订单台，接下一单"));
+
+    replayButton_ = new QPushButton(QStringLiteral("重看这场烟花"));
+    replayButton_->setObjectName(QStringLiteral("settlementReplayButton"));
+    replayButton_->setMinimumHeight(40);
+    replayButton_->setCursor(Qt::PointingHandCursor);
+    connect(replayButton_, &QPushButton::clicked, this, &SettlementPage::replay);
+    buttons->addWidget(replayButton_);
+
+    auto* deskButton = new QPushButton(QStringLiteral("历史订单"));
     deskButton->setObjectName(QStringLiteral("settlementDeskButton"));
-    deskButton->setMinimumHeight(44);
+    deskButton->setMinimumHeight(40);
     deskButton->setCursor(Qt::PointingHandCursor);
     connect(deskButton, &QPushButton::clicked, this, &SettlementPage::deskRequested);
     buttons->addWidget(deskButton);
@@ -182,49 +225,69 @@ void SettlementPage::buildUi() {
 }
 
 void SettlementPage::showResult(const DeliveryResult& result, int newBalance,
-                                const std::vector<Color>& order, bool starShape,
-                                bool preferenceOrder, const QString& orderLabel) {
+                                const ShowArrangement& arrangement,
+                                const std::vector<Color>& order,
+                                const QString& orderLabel,
+                                const QString& nextLabel) {
+    arrangement_ = arrangement;
     order_ = order;
     fireworks_->stop();
+
     baseLabel_->setText(money(result.baseReward));
-    if (!preferenceOrder) {
-        tipLabel_->setText(money(0));
-        tipLabel_->setStyleSheet(
-            QStringLiteral("color:#b9a08d; font-size:15px; font-weight:600;"));
-    } else if (result.tip > 0) {
-        tipLabel_->setText(QStringLiteral("+%1").arg(money(result.tip)));
-        tipLabel_->setStyleSheet(
-            QStringLiteral("color:#9be7b2; font-size:15px; font-weight:600;"));
-    } else {
-        tipLabel_->setText(QStringLiteral("未达成"));
-        tipLabel_->setStyleSheet(
-            QStringLiteral("color:#9b8467; font-size:15px; font-weight:600;"));
-    }
+    timingLabel_->setText(tipText(result.timedChallenge, result.timedMet,
+                                  result.timingTip));
+    styleTip(timingLabel_, result.timedChallenge, result.timedMet);
+    orderTipLabel_->setText(tipText(result.orderedChallenge, result.orderedMet,
+                                    result.orderTip));
+    styleTip(orderTipLabel_, result.orderedChallenge, result.orderedMet);
     balanceLabel_->setText(money(newBalance));
-    orderLabel_->setText(orderLabel + QStringLiteral(" · ")
-                         + (preferenceOrder ? QStringLiteral("偏好单")
-                                            : QStringLiteral("普通单")));
-    lookLabel_->setText(starShape ? QStringLiteral("星形烟花 · 已生效")
-                                  : QStringLiteral("默认圆形烟花"));
+    orderLabel_->setText(orderLabel);
+
+    if (!result.timedChallenge && !result.orderedChallenge) {
+        lookLabel_->setText(QStringLiteral("基础报酬 · 未选挑战"));
+    } else {
+        lookLabel_->setText(
+            QStringLiteral("小费合计 +%1").arg(money(result.tip())));
+    }
+
     completionSummary_->setText(order.empty()
                                     ? QStringLiteral("无成品")
                                     : QStringLiteral("%1 发").arg(order.size()));
-    rebuildOrderChips(order);
+    rebuildOrderChips(order, arrangement);
     burstLabel_->setText(QStringLiteral("准备点火"));
     subtitle_->setText(
         QStringLiteral("烟花按本局成品顺序燃放，%1 已经记到账上。")
             .arg(money(newBalance)));
 
-    fireworks_->playSequence(order, starShape, 1000);
+    nextButton_->setText(nextLabel);
+    nextButton_->setEnabled(!nextLabel.isEmpty());
+    nextButton_->setVisible(!nextLabel.isEmpty());
+
+    fireworks_->playArrangement(arrangement_, 1000);
 }
 
-void SettlementPage::rebuildOrderChips(const std::vector<Color>& order) {
+void SettlementPage::replay() {
+    if (arrangement_.shots.empty()) {
+        return;
+    }
+    burstLabel_->setText(QStringLiteral("重看演出 · 不会再次结算"));
+    fireworks_->playArrangement(arrangement_, 1000);
+}
+
+void SettlementPage::rebuildOrderChips(const std::vector<Color>& order,
+                                       const ShowArrangement& arrangement) {
     clearLayout(chipLayout_);
     if (order.empty()) {
         return;
     }
     for (std::size_t index = 0; index < order.size(); ++index) {
-        chipLayout_->addWidget(makeOrderChip(order[index], static_cast<int>(index) + 1));
+        FireworkShot shot;
+        shot.color = order[index];
+        if (index < arrangement.shots.size()) {
+            shot.shape = arrangement.shots[index].shape;
+            shot.text = arrangement.shots[index].text;
+        }
+        chipLayout_->addWidget(makeOrderChip(shot, static_cast<int>(index) + 1));
         if (index + 1 < order.size()) {
             auto* arrow = makeLabel(QStringLiteral("→"));
             arrow->setStyleSheet(QStringLiteral("color:#7f6a5b;"));

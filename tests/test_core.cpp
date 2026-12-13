@@ -1,4 +1,5 @@
 #include "core/Board.h"
+#include "core/Challenge.h"
 #include "core/Levels.h"
 #include "core/Progress.h"
 
@@ -10,13 +11,24 @@ using namespace fireworks;
 
 namespace {
 
+/// Deterministic monotonic clock used by every challenge test.
+class FakeClock {
+public:
+    ChallengeClock::NowFn function() {
+        return [this]() { return nowMs; };
+    }
+    void advance(long long ms) { nowMs += ms; }
+    long long nowMs = 0;
+};
+
 Puzzle makeBoardPuzzle(std::vector<std::string> patterns,
                        OrderType type = OrderType::Normal, int baseReward = 30,
                        int tip = 10) {
     Puzzle puzzle;
     puzzle.type = type;
     puzzle.baseReward = baseReward;
-    puzzle.preferenceTip = tip;
+    puzzle.challengeTip = tip;
+    puzzle.offersOrderChallenge = (type == OrderType::Preference);
     std::set<Color> colors;
     for (const std::string& pattern : patterns) {
         const std::optional<Tube> tube = parseTubePattern(pattern);
@@ -68,11 +80,27 @@ private slots:
     void referenceLevelTwo();
     void referenceLevelThreePreference();
     void referenceLevelThreeNormalConflicts();
-    void preferenceStatusRecoversAfterUndo();
+    void orderStatusRecoversAfterUndo();
     void deliveryRequiresSolvedAndPaysOnce();
     void levelThreeOrdersShareTheSameBoard();
     void levelCatalogIsValid();
+    void challengeDefaultsAndAvailability();
+    void firstPickLocksChallengesAndStartsClock();
+    void timedChallengeCanPauseAndResume();
+    void completionStopsClockAndUndoResumes();
+    void restartResetsClockAndUnlocksChallenges();
+    void timedOutStillDeliversBaseReward();
+    void fourChallengeCombinationsPaySeparately();
+    void perTubeShapesArePrunedByUndo();
+    void runSnapshotRoundTrip();
+    void malformedRunIsRejected();
+    void challengeTimeLimits();
     void progressDefaultsAndPurchases();
+    void shopCatalogHasSixItemsAndScenes();
+    void equipmentCanBeUnequippedAndReequipped();
+    void customTextValidation();
+    void customTextPurchaseIsPermanent();
+    void allSixItemsCanBePurchasedEquippedAndRemoved();
     void deliveryUnlocksLevelsAndCaps();
 };
 
@@ -209,7 +237,7 @@ void CoreRulesTest::referenceLevelOne() {
     QVERIFY(session.isSolved());
     expectColors(session.completionOrder(), {Color::Red, Color::Blue});
     QVERIFY(session.canDeliver());
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::NotApplicable);
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::NotApplicable);
 }
 
 void CoreRulesTest::referenceLevelTwo() {
@@ -223,65 +251,66 @@ void CoreRulesTest::referenceLevelTwo() {
     const std::optional<DeliveryResult> delivery = session.deliver();
     QVERIFY(delivery.has_value());
     QCOMPARE(delivery->baseReward, 30);
-    QCOMPARE(delivery->tip, 0);
-    QCOMPARE(delivery->total, 30);
+    QCOMPARE(delivery->tip(), 0);
+    QCOMPARE(delivery->total(), 30);
 }
 
 void CoreRulesTest::referenceLevelThreePreference() {
     const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Preference);
     QVERIFY(puzzle.has_value());
-    SortingSession session(*puzzle);
+    SortingSession session(*puzzle, defaultChallenges(3, OrderType::Preference));
     QVERIFY(replayRoute(session, referenceRoute(3, OrderType::Preference)));
     QVERIFY(session.isSolved());
     expectColors(session.completionOrder(),
                  {Color::Red, Color::Green, Color::Yellow, Color::Blue});
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::Met);
-    QVERIFY(session.preferenceMet());
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Met);
+    QVERIFY(session.orderChallengeMet());
     const std::optional<DeliveryResult> delivery = session.deliver();
     QVERIFY(delivery.has_value());
     QCOMPARE(delivery->baseReward, 30);
-    QCOMPARE(delivery->tip, 10);
-    QCOMPARE(delivery->total, 40);
+    QCOMPARE(delivery->orderTip, 10);
+    QCOMPARE(delivery->timingTip, 0);
+    QCOMPARE(delivery->total(), 40);
 }
 
 void CoreRulesTest::referenceLevelThreeNormalConflicts() {
-    const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Preference);
+    const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Normal);
     QVERIFY(puzzle.has_value());
-    SortingSession session(*puzzle);
+    SortingSession session(*puzzle, defaultChallenges(3, OrderType::Preference));
 
     const std::vector<std::string> route = referenceRoute(3, OrderType::Normal);
     QVERIFY(replayRoute(session, std::vector<std::string>(route.begin(), route.begin() + 10)));
     expectColors(session.completionOrder(), {Color::Red, Color::Blue});
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::Conflict);
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Conflict);
 
     QVERIFY(replayRoute(session, std::vector<std::string>(route.begin() + 10, route.end())));
     QVERIFY(session.isSolved());
     expectColors(session.completionOrder(),
                  {Color::Red, Color::Blue, Color::Green, Color::Yellow});
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::Conflict);
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Conflict);
     const std::optional<DeliveryResult> delivery = session.deliver();
     QVERIFY(delivery.has_value());
-    QCOMPARE(delivery->tip, 0);
-    QCOMPARE(delivery->total, 30);
+    QCOMPARE(delivery->orderTip, 0);
+    QCOMPARE(delivery->total(), 30);
 }
 
-void CoreRulesTest::preferenceStatusRecoversAfterUndo() {
+void CoreRulesTest::orderStatusRecoversAfterUndo() {
     const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Preference);
     QVERIFY(puzzle.has_value());
-    SortingSession session(*puzzle);
+    SortingSession session(*puzzle, defaultChallenges(3, OrderType::Preference));
     const std::vector<std::string> route = referenceRoute(3, OrderType::Normal);
 
     QVERIFY(replayRoute(session, std::vector<std::string>(route.begin(), route.begin() + 10)));
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::Conflict);
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Conflict);
 
     QVERIFY(session.undo());  // undo the move that completed blue
     expectColors(session.completionOrder(), {Color::Red});
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::Pending);
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Pending);
     QVERIFY(!session.isSolved());
 
     QVERIFY(clickMove(session, 2, 4));  // C -> E completes blue again
     expectColors(session.completionOrder(), {Color::Red, Color::Blue});
-    QCOMPARE(session.preferenceStatus(), PreferenceStatus::Conflict);
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Conflict);
 }
 
 void CoreRulesTest::deliveryRequiresSolvedAndPaysOnce() {
@@ -294,7 +323,7 @@ void CoreRulesTest::deliveryRequiresSolvedAndPaysOnce() {
     QVERIFY(session.canDeliver());
     const std::optional<DeliveryResult> first = session.deliver();
     QVERIFY(first.has_value());
-    QCOMPARE(first->total, 30);
+    QCOMPARE(first->total(), 30);
     QVERIFY(session.delivered());
     QVERIFY(!session.canDeliver());
     QVERIFY(!session.deliver().has_value());
@@ -309,10 +338,13 @@ void CoreRulesTest::levelThreeOrdersShareTheSameBoard() {
     QVERIFY(preference.has_value());
     QVERIFY(normal->initialTubes == preference->initialTubes);
     QCOMPARE(normal->baseReward, 30);
-    QCOMPARE(preference->preferenceTip, 10);
-    QCOMPARE(normal->preferenceTip, 0);
-    QVERIFY(!normal->hasPreference());
-    QVERIFY(preference->hasPreference());
+    QCOMPARE(preference->challengeTip, 10);
+    // The order challenge is an independent toggle on level 3, so both order
+    // types offer it; only the preference entry starts with it selected.
+    QVERIFY(normal->offersOrderChallenge);
+    QVERIFY(preference->offersOrderChallenge);
+    QVERIFY(!defaultChallenges(3, OrderType::Normal).ordered);
+    QVERIFY(defaultChallenges(3, OrderType::Preference).ordered);
 }
 
 void CoreRulesTest::levelCatalogIsValid() {
@@ -323,7 +355,7 @@ void CoreRulesTest::levelCatalogIsValid() {
         QCOMPARE(level.baseReward, 30);
         const std::optional<Puzzle> normal = makePuzzle(level.index, OrderType::Normal);
         QVERIFY(normal.has_value());
-        if (!level.offersPreference) {
+        if (!level.offersOrderChallenge) {
             QVERIFY(!makePuzzle(level.index, OrderType::Preference).has_value());
         } else {
             QVERIFY(makePuzzle(level.index, OrderType::Preference).has_value());
@@ -336,11 +368,283 @@ void CoreRulesTest::levelCatalogIsValid() {
     QVERIFY(parseTubePattern("-")->empty());
 }
 
+void CoreRulesTest::challengeDefaultsAndAvailability() {
+    const std::optional<Puzzle> level1 = makePuzzle(1, OrderType::Normal);
+    const std::optional<Puzzle> level3 = makePuzzle(3, OrderType::Normal);
+    QVERIFY(level1.has_value());
+    QVERIFY(level3.has_value());
+
+    SortingSession first(*level1);
+    QVERIFY(!first.challenges().any());
+    QVERIFY(first.canChangeChallenges());
+    QVERIFY(first.setChallenges(ChallengeOptions{true, true}));
+    // Level 1 offers no order challenge, so the flag is clamped away.
+    QVERIFY(first.challenges().timed);
+    QVERIFY(!first.challenges().ordered);
+    QCOMPARE(first.timeLimitSeconds(), 30);
+
+    SortingSession third(*level3);
+    QVERIFY(third.setChallenges(ChallengeOptions{false, true}));
+    QCOMPARE(third.timeLimitSeconds(), 0);
+    QVERIFY(third.setChallenges(ChallengeOptions{true, true}));
+    QCOMPARE(third.timeLimitSeconds(), 120);
+}
+
+void CoreRulesTest::firstPickLocksChallengesAndStartsClock() {
+    FakeClock clock;
+    const std::optional<Puzzle> puzzle = makePuzzle(1, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle, ChallengeOptions{true, false}, clock.function());
+
+    QVERIFY(!session.challengesLocked());
+    QVERIFY(!session.timerRunning());
+    QCOMPARE(session.elapsedMs(), 0);
+
+    // Selecting a ball is the first valid pick: lock + start.
+    QCOMPARE(session.clickTube(1).kind, MoveResult::Kind::Selected);
+    QVERIFY(session.challengesLocked());
+    QVERIFY(session.timerRunning());
+    QVERIFY(!session.canChangeChallenges());
+    QVERIFY(!session.setChallenges(ChallengeOptions{false, false}));
+
+    clock.advance(2500);
+    QCOMPARE(session.elapsedMs(), 2500);
+    QCOMPARE(session.elapsedSeconds(), 3);
+}
+
+void CoreRulesTest::timedChallengeCanPauseAndResume() {
+    FakeClock clock;
+    const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle, ChallengeOptions{true, false}, clock.function());
+
+    QCOMPARE(session.clickTube(0).kind, MoveResult::Kind::Selected);
+    clock.advance(4000);
+    session.pauseClock();
+    QVERIFY(!session.timerRunning());
+    clock.advance(10000);  // shop detour must not count
+    QCOMPARE(session.elapsedMs(), 4000);
+    session.resumeClock();
+    QVERIFY(session.timerRunning());
+    clock.advance(2000);
+    QCOMPARE(session.elapsedMs(), 6000);
+    QVERIFY(!session.timedOut());
+}
+
+void CoreRulesTest::completionStopsClockAndUndoResumes() {
+    FakeClock clock;
+    const std::optional<Puzzle> puzzle = makePuzzle(1, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle, ChallengeOptions{true, false}, clock.function());
+
+    QVERIFY(clickMove(session, 1, 0));
+    clock.advance(3000);
+    QVERIFY(clickMove(session, 2, 1));
+    QVERIFY(session.isSolved());
+    QVERIFY(!session.timerRunning());
+    QCOMPARE(session.elapsedMs(), 3000);
+
+    clock.advance(9000);  // time while the finished board waits is free
+    QCOMPARE(session.elapsedMs(), 3000);
+
+    QVERIFY(session.undo());
+    QVERIFY(session.timerRunning());
+    clock.advance(1500);
+    QCOMPARE(session.elapsedMs(), 4500);
+}
+
+void CoreRulesTest::restartResetsClockAndUnlocksChallenges() {
+    FakeClock clock;
+    const std::optional<Puzzle> puzzle = makePuzzle(1, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle, ChallengeOptions{true, false}, clock.function());
+
+    QVERIFY(clickMove(session, 1, 0));
+    session.pauseClock();
+    clock.advance(5000);
+    QVERIFY(session.isTubeComplete(0));
+    QVERIFY(session.setTubeShape(0, FireworkShape::Star));
+
+    QVERIFY(session.restart());
+    QCOMPARE(session.elapsedMs(), 0);
+    QVERIFY(!session.timerRunning());
+    QVERIFY(!session.challengesLocked());
+    QVERIFY(session.canChangeChallenges());
+    QVERIFY(session.challenges().timed);  // selection is kept, just editable
+    QVERIFY(session.tubeShapes().empty());
+    QCOMPARE(session.moveCount(), 0);
+    QVERIFY(session.tubes() == puzzle->initialTubes);
+}
+
+void CoreRulesTest::timedOutStillDeliversBaseReward() {
+    FakeClock clock;
+    const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Preference);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle, ChallengeOptions{true, true}, clock.function());
+
+    QVERIFY(clickMove(session, 0, 4));
+    clock.advance(121000);  // one second past the 120 s double-challenge limit
+    session.pauseClock();
+    session.resumeClock();
+    QVERIFY(session.timedOut());
+
+    QVERIFY(session.restart());
+    clock.advance(1000);
+    QVERIFY(replayRoute(session, referenceRoute(3, OrderType::Preference)));
+    clock.advance(121000);  // clock is stopped at completion; this must not count
+    QVERIFY(session.isSolved());
+    QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Met);
+    const std::optional<DeliveryResult> delivery = session.deliver();
+    QVERIFY(delivery.has_value());
+    QCOMPARE(delivery->timedChallenge, true);
+    QCOMPARE(delivery->timedMet, true);
+    QCOMPARE(delivery->timingTip, 10);
+    QCOMPARE(delivery->orderTip, 10);
+    QCOMPARE(delivery->total(), 50);
+
+    // A run that really spends too long keeps only the order tip.
+    FakeClock late;
+    SortingSession overtime(*puzzle, ChallengeOptions{true, true}, late.function());
+    QVERIFY(clickMove(overtime, 0, 4));
+    late.advance(125000);
+    QVERIFY(overtime.timedOut());
+    QVERIFY(overtime.undo());
+    QVERIFY(replayRoute(overtime, referenceRoute(3, OrderType::Preference)));
+    const std::optional<DeliveryResult> lateDelivery = overtime.deliver();
+    QVERIFY(lateDelivery.has_value());
+    QCOMPARE(lateDelivery->timingTip, 0);
+    QCOMPARE(lateDelivery->orderTip, 10);
+    QCOMPARE(lateDelivery->total(), 40);
+}
+
+void CoreRulesTest::fourChallengeCombinationsPaySeparately() {
+    const std::optional<Puzzle> puzzle = makePuzzle(3, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    const std::vector<ChallengeOptions> options = {
+        ChallengeOptions{false, false},
+        ChallengeOptions{true, false},
+        ChallengeOptions{false, true},
+        ChallengeOptions{true, true},
+    };
+    const std::vector<int> expectedTiming = {0, 10, 0, 10};
+    const std::vector<int> expectedOrder = {0, 0, 10, 10};
+
+    for (std::size_t index = 0; index < options.size(); ++index) {
+        FakeClock clock;
+        SortingSession session(*puzzle, options[index], clock.function());
+        QVERIFY(replayRoute(session, referenceRoute(3, OrderType::Preference)));
+        clock.advance(120000);  // completed; must not affect the timing tip
+        const std::optional<DeliveryResult> delivery = session.deliver();
+        QVERIFY(delivery.has_value());
+        QCOMPARE(delivery->timingTip, expectedTiming[index]);
+        QCOMPARE(delivery->orderTip, expectedOrder[index]);
+        QCOMPARE(delivery->total(),
+                 30 + expectedTiming[index] + expectedOrder[index]);
+        QCOMPARE(session.timedOut(), false);
+    }
+}
+
+void CoreRulesTest::perTubeShapesArePrunedByUndo() {
+    const std::optional<Puzzle> puzzle = makePuzzle(1, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle);
+
+    QVERIFY(!session.setTubeShape(0, FireworkShape::Star));  // not finished yet
+    QVERIFY(clickMove(session, 1, 0));
+    QCOMPARE(session.completedTubeFor(Color::Red), 0);
+    QVERIFY(session.setTubeShape(0, FireworkShape::Star));
+    QCOMPARE(session.tubeShape(0), FireworkShape::Star);
+
+    QVERIFY(clickMove(session, 2, 1));
+    QCOMPARE(session.completedTubeFor(Color::Blue), 1);
+    QVERIFY(session.setTubeShape(1, FireworkShape::Text));
+    QCOMPARE(session.tubeShape(1), FireworkShape::Text);
+
+    // Undoing the blue completion removes only the blue override.
+    QVERIFY(session.undo());
+    QCOMPARE(session.tubeShape(0), FireworkShape::Star);
+    QCOMPARE(session.tubeShape(1), FireworkShape::Default);
+    QVERIFY(session.completionOrder().size() == 1);
+
+    QVERIFY(session.setTubeShape(0, FireworkShape::Default));
+    QCOMPARE(session.tubeShape(0), FireworkShape::Default);
+
+    QVERIFY(session.undo());
+    QVERIFY(session.tubeShapes().empty());
+    QVERIFY(session.completionOrder().empty());
+}
+
+void CoreRulesTest::runSnapshotRoundTrip() {
+    FakeClock clock;
+    const std::optional<Puzzle> puzzle = makePuzzle(2, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle, ChallengeOptions{true, false}, clock.function());
+    QVERIFY(replayRoute(session, {"AD", "CD", "AC"}));
+    clock.advance(2500);
+    QVERIFY(session.completionOrder().size() == 1);
+    const int completed = session.completedTubeFor(session.completionOrder().front());
+    QVERIFY(completed >= 0);
+    QVERIFY(session.setTubeShape(completed, FireworkShape::Star));
+
+    const RunSnapshot snapshot = session.snapshot();
+    QCOMPARE(snapshot.level, 2);
+    QCOMPARE(snapshot.type, OrderType::Normal);
+    QVERIFY(snapshot.challenges.timed);
+    QVERIFY(snapshot.locked);
+    QCOMPARE(snapshot.elapsedMs, 2500);
+    QCOMPARE(static_cast<int>(snapshot.moves.size()), 3);
+    QCOMPARE(static_cast<int>(snapshot.tubeShapes.size()), 1);
+
+    FakeClock reloadedClock;
+    SortingSession restored(*puzzle, ChallengeOptions{}, reloadedClock.function());
+    QVERIFY(restored.restoreRun(snapshot));
+    QCOMPARE(restored.state(), session.state());
+    QCOMPARE(restored.challenges(), session.challenges());
+    QVERIFY(restored.challengesLocked());
+    QVERIFY(restored.timerRunning());
+    QCOMPARE(restored.elapsedMs(), 2500);
+    QCOMPARE(restored.tubeShape(completed), FireworkShape::Star);
+    QCOMPARE(static_cast<int>(restored.moves().size()), 3);
+    QVERIFY(restored.canUndo());
+    reloadedClock.advance(1000);
+    QCOMPARE(restored.elapsedMs(), 3500);
+}
+
+void CoreRulesTest::malformedRunIsRejected() {
+    const std::optional<Puzzle> puzzle = makePuzzle(1, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle);
+
+    RunSnapshot snapshot;
+    snapshot.level = 1;
+    snapshot.type = OrderType::Normal;
+    snapshot.moves = {MoveRecord{0, 1}};  // illegal first move
+
+    QVERIFY(!session.restoreRun(snapshot));
+    QVERIFY(session.state().tubes == puzzle->initialTubes);
+    QVERIFY(session.moves().empty());
+
+    RunSnapshot wrongLevel;
+    wrongLevel.level = 2;
+    QVERIFY(!session.restoreRun(wrongLevel));
+}
+
+void CoreRulesTest::challengeTimeLimits() {
+    QCOMPARE(challengeTimeLimitSeconds(1, ChallengeOptions{false, false}), 0);
+    QCOMPARE(challengeTimeLimitSeconds(1, ChallengeOptions{true, false}), 30);
+    QCOMPARE(challengeTimeLimitSeconds(2, ChallengeOptions{true, false}), 60);
+    QCOMPARE(challengeTimeLimitSeconds(3, ChallengeOptions{true, false}), 90);
+    QCOMPARE(challengeTimeLimitSeconds(3, ChallengeOptions{true, true}), 120);
+    QCOMPARE(challengeTimeLimitSeconds(3, ChallengeOptions{false, true}), 0);
+}
+
 void CoreRulesTest::progressDefaultsAndPurchases() {
     ProgressState state = newProgress();
+    QCOMPARE(state.version, kSaveVersion);
     QCOMPARE(state.balance, 0);
     QCOMPARE(state.maxUnlockedLevel, 1);
     QVERIFY(state.ownedItems.empty());
+    QVERIFY(state.equippedItems.empty());
 
     QCOMPARE(evaluatePurchase(state, kLampItemId).error, PurchaseError::InsufficientFunds);
     QCOMPARE(evaluatePurchase(state, "missing").error, PurchaseError::UnknownItem);
@@ -350,6 +654,7 @@ void CoreRulesTest::progressDefaultsAndPurchases() {
     QVERIFY(lamp.ok());
     QCOMPARE(lamp.candidate.balance, 0);
     QVERIFY(ownsLamp(lamp.candidate));
+    QVERIFY(isEquipped(lamp.candidate, kLampItemId));
     QVERIFY(!ownsStar(lamp.candidate));
     QCOMPARE(state.balance, 30);  // pure evaluation
 
@@ -357,6 +662,119 @@ void CoreRulesTest::progressDefaultsAndPurchases() {
     QCOMPARE(again.error, PurchaseError::AlreadyOwned);
     const PurchaseEvaluation star = evaluatePurchase(lamp.candidate, kStarItemId);
     QCOMPARE(star.error, PurchaseError::InsufficientFunds);
+}
+
+void CoreRulesTest::shopCatalogHasSixItemsAndScenes() {
+    QCOMPARE(static_cast<int>(shopItems().size()), 6);
+    QCOMPARE(findShopItem(kLampItemId)->price, 30);
+    QCOMPARE(findShopItem(kStarItemId)->price, 30);
+    QCOMPARE(findShopItem(kWoodItemId)->price, 15);
+    QCOMPARE(findShopItem(kWrapperItemId)->price, 15);
+    QCOMPARE(findShopItem(kLakeItemId)->price, 45);
+    QCOMPARE(findShopItem(kTextItemId)->price, 45);
+
+    QCOMPARE(findShopItem(kLampItemId)->scene, ShopScene::Shop);
+    QCOMPARE(findShopItem(kWoodItemId)->scene, ShopScene::Shop);
+    QCOMPARE(findShopItem(kStarItemId)->scene, ShopScene::Show);
+    QCOMPARE(findShopItem(kTextItemId)->scene, ShopScene::Text);
+    QCOMPARE(findShopItem(kWrapperItemId)->scene, ShopScene::Craft);
+    QCOMPARE(findShopItem(kLakeItemId)->scene, ShopScene::Show);
+
+    QVERIFY(isShapeItem(kStarItemId));
+    QVERIFY(isShapeItem(kTextItemId));
+    QVERIFY(!isShapeItem(kLampItemId));
+    QVERIFY(isKnownItem(kWoodItemId));
+    QVERIFY(!isKnownItem("unknown"));
+}
+
+void CoreRulesTest::equipmentCanBeUnequippedAndReequipped() {
+    ProgressState state = newProgress();
+    state.balance = 200;
+    QVERIFY(!equipItem(state, kLampItemId));  // not owned yet
+    const PurchaseEvaluation lamp = evaluatePurchase(state, kLampItemId);
+    QVERIFY(lamp.ok());
+    state = lamp.candidate;
+
+    QVERIFY(unequipItem(state, kLampItemId));
+    QVERIFY(!isEquipped(state, kLampItemId));
+    QVERIFY(ownsLamp(state));
+    QVERIFY(!unequipItem(state, kStarItemId));
+    QVERIFY(equipItem(state, kLampItemId));
+    QVERIFY(isEquipped(state, kLampItemId));
+
+    // Equipment is a subset of ownership, also after normalisation.
+    state.equippedItems.insert(kStarItemId);
+    normalizeEquipment(state);
+    QVERIFY(!isEquipped(state, kStarItemId));
+}
+
+void CoreRulesTest::customTextValidation() {
+    QCOMPARE(validateCustomText(""), TextValidation::Empty);
+    QCOMPARE(validateCustomText("烟花"), TextValidation::Ok);
+    QCOMPARE(validateCustomText("六字烟花好美"), TextValidation::Ok);
+    QCOMPARE(validateCustomText("abcdef"), TextValidation::Ok);
+    QCOMPARE(validateCustomText("abcdefg"), TextValidation::TooLong);
+    QCOMPARE(validateCustomText("七彩烟花超长句"), TextValidation::TooLong);
+    QCOMPARE(validateCustomText("   "), TextValidation::NotDisplayable);
+    QCOMPARE(validateCustomText("\t烟花"), TextValidation::NotDisplayable);
+    QCOMPARE(validateCustomText("烟花\n"), TextValidation::NotDisplayable);
+    QCOMPARE(validateCustomText("\xE2\x80\x8B"), TextValidation::NotDisplayable);
+    QCOMPARE(customTextLength("烟花"), 2);
+    QCOMPARE(customTextLength("abcdef"), 6);
+}
+
+void CoreRulesTest::customTextPurchaseIsPermanent() {
+    ProgressState state = newProgress();
+    state.balance = 100;
+
+    PurchaseEvaluation invalid = evaluatePurchase(state, kTextItemId, "  ");
+    QCOMPARE(invalid.error, PurchaseError::InvalidText);
+    invalid = evaluatePurchase(state, kTextItemId, "七彩烟花超长句");
+    QCOMPARE(invalid.error, PurchaseError::InvalidText);
+    QCOMPARE(state.balance, 100);
+    QVERIFY(!ownsItem(state, kTextItemId));
+
+    const PurchaseEvaluation bought = evaluatePurchase(state, kTextItemId, "新年");
+    QVERIFY(bought.ok());
+    QCOMPARE(bought.candidate.balance, 55);
+    QVERIFY(ownsItem(bought.candidate, kTextItemId));
+    QVERIFY(isEquipped(bought.candidate, kTextItemId));
+    QCOMPARE(bought.candidate.customText, std::string("新年"));
+
+    const PurchaseEvaluation twice =
+        evaluatePurchase(bought.candidate, kTextItemId, "别的");
+    QCOMPARE(twice.error, PurchaseError::AlreadyOwned);
+    QCOMPARE(bought.candidate.customText, std::string("新年"));
+}
+
+void CoreRulesTest::allSixItemsCanBePurchasedEquippedAndRemoved() {
+    ProgressState state = newProgress();
+    state.balance = 200;
+
+    int spent = 0;
+    for (const ShopItem& item : shopItems()) {
+        const std::string text = item.id == kTextItemId ? std::string("新年")
+                                                        : std::string();
+        const PurchaseEvaluation evaluation = evaluatePurchase(state, item.id, text);
+        QVERIFY2(evaluation.ok(), item.id.c_str());
+        QCOMPARE(evaluation.candidate.balance, state.balance - item.price);
+        QVERIFY(ownsItem(evaluation.candidate, item.id));
+        QVERIFY(isEquipped(evaluation.candidate, item.id));
+        state = evaluation.candidate;
+        spent += item.price;
+    }
+    QCOMPARE(state.balance, 200 - spent);
+    QCOMPARE(static_cast<int>(state.ownedItems.size()), 6);
+    QCOMPARE(static_cast<int>(state.equippedItems.size()), 6);
+    QCOMPARE(state.customText, std::string("新年"));
+
+    for (const ShopItem& item : shopItems()) {
+        QVERIFY(unequipItem(state, item.id));
+        QVERIFY(!isEquipped(state, item.id));
+        QVERIFY(ownsItem(state, item.id));
+        QVERIFY(equipItem(state, item.id));
+        QVERIFY(isEquipped(state, item.id));
+    }
 }
 
 void CoreRulesTest::deliveryUnlocksLevelsAndCaps() {
@@ -368,17 +786,18 @@ void CoreRulesTest::deliveryUnlocksLevelsAndCaps() {
     QCOMPARE(state.balance, 60);
     QCOMPARE(state.maxUnlockedLevel, 3);
 
+    state.balance = 100;
     const PurchaseEvaluation lamp = evaluatePurchase(state, kLampItemId);
     QVERIFY(lamp.ok());
     const PurchaseEvaluation star = evaluatePurchase(lamp.candidate, kStarItemId);
     QVERIFY(star.ok());
-    QCOMPARE(star.candidate.balance, 0);
+    QCOMPARE(star.candidate.balance, 40);
 
-    state = applyDelivery(state, 3, 40, 3);
-    QCOMPARE(state.balance, 100);
+    state = applyDelivery(state, 3, 50, 3);
+    QCOMPARE(state.balance, 150);
     QCOMPARE(state.maxUnlockedLevel, 3);
-    state = applyDelivery(state, 3, 40, 3);
-    QCOMPARE(state.balance, 140);
+    state = applyDelivery(state, 3, 50, 3);
+    QCOMPARE(state.balance, 200);
     QCOMPARE(state.maxUnlockedLevel, 3);
 }
 
