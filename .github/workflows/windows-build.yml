@@ -19,7 +19,8 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          release: 2026-11-20
+          # 日期必须加引号：不加会被 YAML 解析成 date 类型，GitHub 的 1.2 Core Schema 校验会拒绝
+          release: "2026-11-20"
           update: true
           cache: true
           install: >-
