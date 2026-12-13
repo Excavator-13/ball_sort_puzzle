@@ -2,6 +2,7 @@
 
 #include "core/Levels.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,26 +10,242 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 #include <algorithm>
+#include <cmath>
 
 namespace fireworks {
 namespace {
 
-QString freshError() { return QStringLiteral("存档格式无效"); }
+QString formatError() { return QStringLiteral("存档格式无效"); }
+
+constexpr int kMaxSavedTube = 63;
+
+bool readPositiveInt(const QJsonObject& object, const char* key, int* value) {
+    const QJsonValue raw = object.value(QLatin1String(key));
+    if (!raw.isDouble()) {
+        return false;
+    }
+    const double number = raw.toDouble();
+    if (number < 0.0 || number != std::floor(number)) {
+        return false;
+    }
+    *value = static_cast<int>(number);
+    return true;
+}
+
+bool readStringSet(const QJsonObject& object, const char* key,
+                   std::set<std::string>* values, bool required,
+                   QString* error) {
+    const QJsonValue raw = object.value(QLatin1String(key));
+    if (raw.isUndefined() || raw.isNull()) {
+        return !required;
+    }
+    if (!raw.isArray()) {
+        if (error != nullptr) {
+            *error = formatError();
+        }
+        return false;
+    }
+    values->clear();
+    for (const QJsonValue& value : raw.toArray()) {
+        if (!value.isString()) {
+            if (error != nullptr) {
+                *error = formatError();
+            }
+            return false;
+        }
+        values->insert(value.toString().toStdString());
+    }
+    return true;
+}
+
+bool parseProgress(const QJsonObject& object, ProgressState* state,
+                   QString* error) {
+    int balance = 0;
+    int maxLevel = 0;
+    if (!readPositiveInt(object, "balance", &balance) ||
+        !readPositiveInt(object, "maxUnlockedLevel", &maxLevel) || maxLevel < 1) {
+        if (error != nullptr) {
+            *error = formatError();
+        }
+        return false;
+    }
+
+    std::set<std::string> owned;
+    std::set<std::string> equipped;
+    if (!readStringSet(object, "ownedItems", &owned, true, error) ||
+        !readStringSet(object, "equippedItems", &equipped, false, error)) {
+        return false;
+    }
+
+    QString customText;
+    const QJsonValue textValue = object.value(QStringLiteral("customText"));
+    if (!textValue.isUndefined() && !textValue.isNull()) {
+        if (!textValue.isString()) {
+            if (error != nullptr) {
+                *error = formatError();
+            }
+            return false;
+        }
+        customText = textValue.toString();
+    }
+
+    ProgressState parsed;
+    parsed.version = kSaveVersion;
+    parsed.balance = balance;
+    parsed.maxUnlockedLevel = std::clamp(maxLevel, 1, std::max(1, levelCount()));
+    parsed.finalLevelCompleted = parsed.maxUnlockedLevel == levelCount() &&
+                                 object.value(QStringLiteral("finalLevelCompleted")).toBool();
+    parsed.ownedItems = std::move(owned);
+    parsed.equippedItems = std::move(equipped);
+    parsed.customText = customText.toStdString();
+    if (validateCustomText(parsed.customText) != TextValidation::Ok) {
+        parsed.customText.clear();
+    }
+    normalizeEquipment(parsed);
+    *state = std::move(parsed);
+    return true;
+}
+
+bool parseLegacyProgress(const QJsonObject& object, ProgressState* state,
+                         QString* error) {
+    if (!parseProgress(object, state, error)) {
+        return false;
+    }
+    // Version 1 only knew the lamp and the star.  Both should stay enabled
+    // after the upgrade, matching the old all-purchases-active behaviour.
+    state->equippedItems.clear();
+    for (const std::string& id : state->ownedItems) {
+        if (isKnownItem(id)) {
+            state->equippedItems.insert(id);
+        }
+    }
+    state->customText.clear();
+    state->finalLevelCompleted = false;
+    return true;
+}
+
+bool parseRun(const QJsonObject& object, RunSnapshot* run) {
+    int level = 0;
+    if (!readPositiveInt(object, "level", &level) || level < 1 ||
+        level > levelCount()) {
+        return false;
+    }
+
+    const QString type = object.value(QStringLiteral("type")).toString();
+    if (type != QStringLiteral("normal") && type != QStringLiteral("preference")) {
+        return false;
+    }
+
+    ChallengeOptions challenges;
+    const QJsonValue challengesValue = object.value(QStringLiteral("challenges"));
+    if (!challengesValue.isUndefined() && !challengesValue.isNull()) {
+        if (!challengesValue.isObject()) {
+            return false;
+        }
+        const QJsonObject challengeObject = challengesValue.toObject();
+        const QJsonValue timed = challengeObject.value(QStringLiteral("timed"));
+        const QJsonValue ordered = challengeObject.value(QStringLiteral("ordered"));
+        if ((!timed.isUndefined() && !timed.isBool()) ||
+            (!ordered.isUndefined() && !ordered.isBool())) {
+            return false;
+        }
+        challenges.timed = timed.toBool(false);
+        challenges.ordered = ordered.toBool(false);
+    }
+
+    const QJsonValue lockedValue = object.value(QStringLiteral("locked"));
+    if (!lockedValue.isUndefined() && !lockedValue.isBool()) {
+        return false;
+    }
+
+    const QJsonValue elapsedValue = object.value(QStringLiteral("elapsedMs"));
+    if (!elapsedValue.isDouble()) {
+        return false;
+    }
+    const double elapsed = elapsedValue.toDouble();
+    if (elapsed < 0.0 || elapsed > 1.0e12) {
+        return false;
+    }
+
+    const QJsonValue movesValue = object.value(QStringLiteral("moves"));
+    if (!movesValue.isArray()) {
+        return false;
+    }
+
+    RunSnapshot parsed;
+    parsed.level = level;
+    parsed.type = type == QStringLiteral("preference") ? OrderType::Preference
+                                                       : OrderType::Normal;
+    parsed.challenges = challenges;
+    parsed.locked = lockedValue.toBool(false);
+    parsed.elapsedMs = static_cast<long long>(std::llround(elapsed));
+
+    for (const QJsonValue& value : movesValue.toArray()) {
+        if (!value.isArray()) {
+            return false;
+        }
+        const QJsonArray pair = value.toArray();
+        if (pair.size() != 2 || !pair.at(0).isDouble() || !pair.at(1).isDouble()) {
+            return false;
+        }
+        const int from = pair.at(0).toInt(-1);
+        const int to = pair.at(1).toInt(-1);
+        if (from < 0 || to < 0 || from > kMaxSavedTube || to > kMaxSavedTube) {
+            return false;
+        }
+        parsed.moves.push_back(MoveRecord{from, to});
+    }
+
+    const QJsonValue shapesValue = object.value(QStringLiteral("tubeShapes"));
+    if (!shapesValue.isUndefined() && !shapesValue.isNull()) {
+        if (!shapesValue.isArray()) {
+            return false;
+        }
+        for (const QJsonValue& value : shapesValue.toArray()) {
+            if (!value.isObject()) {
+                return false;
+            }
+            const QJsonObject shapeObject = value.toObject();
+            int tube = -1;
+            if (!readPositiveInt(shapeObject, "tube", &tube) ||
+                tube > kMaxSavedTube) {
+                return false;
+            }
+            const QJsonValue shapeValue = shapeObject.value(QStringLiteral("shape"));
+            if (!shapeValue.isString()) {
+                return false;
+            }
+            const std::optional<FireworkShape> shape =
+                shapeFromCode(shapeValue.toString().toStdString());
+            if (!shape || *shape == FireworkShape::Default) {
+                return false;
+            }
+            parsed.tubeShapes.push_back(TubeShapeRecord{tube, *shape});
+        }
+    }
+
+    *run = std::move(parsed);
+    return true;
+}
 
 }  // namespace
 
 SaveStore::SaveStore(QString filePath) : filePath_(std::move(filePath)) {}
 
 QString SaveStore::defaultFilePath() {
-    QString directory =
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    if (directory.isEmpty()) {
-        directory = QDir::homePath() + QStringLiteral("/.fireworks-shop");
+    QDir directory(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+    QDir bundle = directory;
+    if (bundle.dirName() == QStringLiteral("MacOS") && bundle.cdUp() &&
+        bundle.dirName() == QStringLiteral("Contents") && bundle.cdUp() &&
+        bundle.dirName().endsWith(QStringLiteral(".app"), Qt::CaseInsensitive) &&
+        bundle.cdUp()) {
+        directory = bundle;
     }
-    return directory + QStringLiteral("/progress.json");
+#endif
+    return directory.filePath(QStringLiteral("fireworks-save/progress.json"));
 }
 
 QString SaveStore::filePath() const {
@@ -37,71 +254,118 @@ QString SaveStore::filePath() const {
 
 void SaveStore::setFilePath(const QString& filePath) { filePath_ = filePath; }
 
+QString SaveStore::backupFilePath() const {
+    const QFileInfo info(filePath());
+    const QString base = info.completeBaseName().isEmpty()
+                             ? QStringLiteral("progress")
+                             : info.completeBaseName();
+    return info.absolutePath() + QLatin1Char('/') + base +
+           QStringLiteral(".v1.backup.json");
+}
+
 void SaveStore::setWriteFailureForTesting(bool fail) { failWrites_ = fail; }
 
 QJsonObject progressToJson(const ProgressState& state) {
     QJsonObject object;
-    object.insert(QStringLiteral("version"), state.version);
     object.insert(QStringLiteral("balance"), state.balance);
     object.insert(QStringLiteral("maxUnlockedLevel"), state.maxUnlockedLevel);
+    object.insert(QStringLiteral("finalLevelCompleted"), state.finalLevelCompleted);
 
     QJsonArray owned;
     for (const std::string& id : state.ownedItems) {
         owned.append(QString::fromStdString(id));
     }
     object.insert(QStringLiteral("ownedItems"), owned);
+
+    QJsonArray equipped;
+    for (const std::string& id : state.equippedItems) {
+        equipped.append(QString::fromStdString(id));
+    }
+    object.insert(QStringLiteral("equippedItems"), equipped);
+    object.insert(QStringLiteral("customText"),
+                  QString::fromStdString(state.customText));
     return object;
 }
 
-SaveLoadResult progressFromJson(const QJsonObject& object) {
-    SaveLoadResult result;
-    result.existed = true;
-    result.state = newProgress();
+QJsonObject runToJson(const RunSnapshot& snapshot) {
+    QJsonObject object;
+    object.insert(QStringLiteral("level"), snapshot.level);
+    object.insert(QStringLiteral("type"),
+                  snapshot.type == OrderType::Preference ? QStringLiteral("preference")
+                                                         : QStringLiteral("normal"));
 
-    const QJsonValue versionValue = object.value(QStringLiteral("version"));
-    if (!versionValue.isDouble() || versionValue.toInt() != kSaveVersion) {
-        result.ok = false;
-        result.error = QStringLiteral("存档版本不受支持");
-        return result;
+    QJsonObject challenges;
+    challenges.insert(QStringLiteral("timed"), snapshot.challenges.timed);
+    challenges.insert(QStringLiteral("ordered"), snapshot.challenges.ordered);
+    object.insert(QStringLiteral("challenges"), challenges);
+    object.insert(QStringLiteral("locked"), snapshot.locked);
+    object.insert(QStringLiteral("elapsedMs"),
+                  static_cast<double>(snapshot.elapsedMs));
+
+    QJsonArray moves;
+    for (const MoveRecord& move : snapshot.moves) {
+        QJsonArray pair;
+        pair.append(move.from);
+        pair.append(move.to);
+        moves.append(pair);
+    }
+    object.insert(QStringLiteral("moves"), moves);
+
+    QJsonArray shapes;
+    for (const TubeShapeRecord& record : snapshot.tubeShapes) {
+        QJsonObject shape;
+        shape.insert(QStringLiteral("tube"), record.tube);
+        shape.insert(QStringLiteral("shape"),
+                     QString::fromLatin1(shapeCode(record.shape)));
+        shapes.append(shape);
+    }
+    object.insert(QStringLiteral("tubeShapes"), shapes);
+    return object;
+}
+
+bool SaveStore::backupLegacyIfNeeded(QString* error) {
+    const QString path = filePath();
+    if (!QFile::exists(path)) {
+        return true;
     }
 
-    const QJsonValue balanceValue = object.value(QStringLiteral("balance"));
-    if (!balanceValue.isDouble() || balanceValue.toInt() < 0) {
-        result.ok = false;
-        result.error = freshError();
-        return result;
-    }
-
-    const QJsonValue levelValue = object.value(QStringLiteral("maxUnlockedLevel"));
-    if (!levelValue.isDouble() || levelValue.toInt() < 1) {
-        result.ok = false;
-        result.error = freshError();
-        return result;
-    }
-
-    const QJsonValue ownedValue = object.value(QStringLiteral("ownedItems"));
-    if (!ownedValue.isArray()) {
-        result.ok = false;
-        result.error = freshError();
-        return result;
-    }
-
-    ProgressState state;
-    state.version = kSaveVersion;
-    state.balance = balanceValue.toInt();
-    state.maxUnlockedLevel =
-        std::clamp(levelValue.toInt(), 1, std::max(1, levelCount()));
-    for (const QJsonValue& value : ownedValue.toArray()) {
-        if (!value.isString()) {
-            result.ok = false;
-            result.error = freshError();
-            return result;
+    QFile existing(path);
+    if (!existing.open(QIODevice::ReadOnly)) {
+        if (error != nullptr) {
+            *error = QStringLiteral("无法检查旧版存档：%1").arg(existing.errorString());
         }
-        state.ownedItems.insert(value.toString().toStdString());
+        return false;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(existing.readAll());
+    if (existing.error() != QFileDevice::NoError) {
+        if (error != nullptr) {
+            *error = QStringLiteral("无法检查旧版存档：%1").arg(existing.errorString());
+        }
+        return false;
+    }
+    existing.close();
+    if (document.object().value(QStringLiteral("version")).toInt(-1) != 1) {
+        return true;
     }
 
-    result.state = std::move(state);
-    return result;
+    const QString backup = backupFilePath();
+    const QFileInfo backupInfo(backup);
+    if (!backupInfo.isSymLink()) {
+        if (!backupInfo.exists() && existing.copy(backup)) {
+            return true;
+        }
+        if (backupInfo.isFile()) {
+            const SaveLoadResult previous = SaveStore(backup).load();
+            if (previous.ok && previous.migratedFromV1) {
+                return true;
+            }
+        }
+    }
+
+    if (error != nullptr) {
+        *error = QStringLiteral("无法创建或使用旧版存档备份：%1").arg(backup);
+    }
+    return false;
 }
 
 SaveLoadResult SaveStore::load() const {
@@ -123,24 +387,75 @@ SaveLoadResult SaveStore::load() const {
         result.error = QStringLiteral("无法读取存档：%1").arg(file.errorString());
         return result;
     }
+    result.existed = true;
 
     QJsonParseError parseError{};
     const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
         result.ok = false;
-        result.existed = true;
         result.error = QStringLiteral("存档不是有效的 JSON");
         return result;
     }
 
-    return progressFromJson(document.object());
+    const QJsonObject root = document.object();
+    const QJsonValue versionValue = root.value(QStringLiteral("version"));
+    if (!versionValue.isDouble()) {
+        result.ok = false;
+        result.error = formatError();
+        return result;
+    }
+    const int version = versionValue.toInt(-1);
+    if (version != 1 && version != kSaveVersion) {
+        result.ok = false;
+        result.error = QStringLiteral("存档版本不受支持");
+        return result;
+    }
+
+    if (version == 1) {
+        if (!parseLegacyProgress(root, &result.state, &result.error)) {
+            result.ok = false;
+            return result;
+        }
+        result.migratedFromV1 = true;
+        return result;
+    }
+
+    const QJsonValue progressValue = root.value(QStringLiteral("progress"));
+    if (!progressValue.isObject() ||
+        !parseProgress(progressValue.toObject(), &result.state, &result.error)) {
+        result.ok = false;
+        if (result.error.isEmpty()) {
+            result.error = formatError();
+        }
+        return result;
+    }
+
+    const QJsonValue runValue = root.value(QStringLiteral("run"));
+    if (runValue.isObject()) {
+        RunSnapshot run;
+        if (parseRun(runValue.toObject(), &run)) {
+            result.run = std::move(run);
+        } else {
+            // A broken run must not cost the player their balance or shop
+            // purchases; drop the run and let the workbench start fresh.
+            result.runDiscarded = true;
+        }
+    } else if (!runValue.isUndefined() && !runValue.isNull()) {
+        result.runDiscarded = true;
+    }
+
+    return result;
 }
 
-bool SaveStore::save(const ProgressState& state, QString* error) {
+bool SaveStore::save(const SaveData& data, QString* error) {
     if (failWrites_) {
         if (error != nullptr) {
             *error = QStringLiteral("模拟写入失败（测试注入），请重试");
         }
+        return false;
+    }
+
+    if (!backupLegacyIfNeeded(error)) {
         return false;
     }
 
@@ -153,6 +468,15 @@ bool SaveStore::save(const ProgressState& state, QString* error) {
         return false;
     }
 
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), kSaveVersion);
+    root.insert(QStringLiteral("progress"), progressToJson(data.progress));
+    if (data.run) {
+        root.insert(QStringLiteral("run"), runToJson(*data.run));
+    } else {
+        root.insert(QStringLiteral("run"), QJsonValue::Null);
+    }
+
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error != nullptr) {
@@ -161,7 +485,7 @@ bool SaveStore::save(const ProgressState& state, QString* error) {
         return false;
     }
 
-    const QByteArray payload = QJsonDocument(progressToJson(state)).toJson(QJsonDocument::Indented);
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (file.write(payload) != payload.size()) {
         if (error != nullptr) {
             *error = QStringLiteral("存档写入不完整：%1").arg(file.errorString());

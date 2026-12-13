@@ -6,6 +6,7 @@
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QPainterPath>
 #include <QRadialGradient>
 
@@ -32,44 +33,116 @@ QPainterPath triangleMarker(const QPointF& center, qreal size) {
     return path;
 }
 
-void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& color) {
+QRectF fireworkBody(const QRectF& tube) {
     const qreal width = tube.width() * 0.56;
     const qreal bodyHeight = std::min(tube.height() * 0.40, width * 2.35);
     const qreal stickLength = tube.height() * 0.20;
-    const QRectF body(tube.center().x() - width / 2.0,
-                      tube.bottom() - stickLength - bodyHeight, width, bodyHeight);
+    return QRectF(tube.center().x() - width / 2.0,
+                  tube.bottom() - stickLength - bodyHeight, width, bodyHeight);
+}
+
+qreal fireworkTipY(const QRectF& body) {
+    return body.top() - body.width() * 0.58;
+}
+
+void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& color,
+                        bool redGold) {
+    const QRectF body = fireworkBody(tube);
+    const qreal width = body.width();
 
     painter.setPen(QPen(QColor(0xC7, 0x99, 0x66), width * 0.07, Qt::SolidLine,
                        Qt::RoundCap));
     painter.drawLine(QPointF(body.center().x(), body.bottom() - 2.0),
                      QPointF(body.center().x(), tube.bottom()));
 
-    QLinearGradient wrapper(body.topLeft(), body.topRight());
-    wrapper.setColorAt(0.0, color.darker(155));
-    wrapper.setColorAt(0.33, color.lighter(130));
-    wrapper.setColorAt(1.0, color.darker(120));
-    painter.setPen(QPen(color.lighter(165), 1.3));
-    painter.setBrush(wrapper);
-    painter.drawRoundedRect(body, 4.0, 4.0);
+    if (redGold) {
+        // Red-gold festival wrapper: the deep red and gold paper stay readable
+        // while a wide band keeps the original firework colour identifiable.
+        QLinearGradient wrapper(body.topLeft(), body.topRight());
+        wrapper.setColorAt(0.0, QColor(0x6E, 0x13, 0x10));
+        wrapper.setColorAt(0.28, QColor(0xB8, 0x2A, 0x1F));
+        wrapper.setColorAt(0.58, QColor(0xE8, 0xB4, 0x4C));
+        wrapper.setColorAt(0.82, QColor(0xB8, 0x2A, 0x1F));
+        wrapper.setColorAt(1.0, QColor(0x6E, 0x13, 0x10));
+        painter.setPen(QPen(QColor(0xFF, 0xD9, 0x8A), 1.4));
+        painter.setBrush(wrapper);
+        painter.drawRoundedRect(body, 4.0, 4.0);
+
+        const QRectF band(body.left(), body.top() + body.height() * 0.34,
+                          body.width(), body.height() * 0.30);
+        QLinearGradient colorBand(band.topLeft(), band.bottomLeft());
+        colorBand.setColorAt(0.0, color.lighter(135));
+        colorBand.setColorAt(0.55, color);
+        colorBand.setColorAt(1.0, color.darker(125));
+        painter.setPen(QPen(QColor(0xFF, 0xE6, 0xA8), 1.0));
+        painter.setBrush(colorBand);
+        painter.drawRect(band);
+
+        painter.setPen(QPen(QColor(0xFF, 0xD9, 0x8A, 170), 0.9));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(QPointF(body.left(), body.top() + body.height() * 0.78),
+                         QPointF(body.right(), body.top() + body.height() * 0.78));
+        painter.drawLine(QPointF(body.left(), body.top() + body.height() * 0.18),
+                         QPointF(body.right(), body.top() + body.height() * 0.18));
+    } else {
+        QLinearGradient wrapper(body.topLeft(), body.topRight());
+        wrapper.setColorAt(0.0, color.darker(155));
+        wrapper.setColorAt(0.33, color.lighter(130));
+        wrapper.setColorAt(1.0, color.darker(120));
+        painter.setPen(QPen(color.lighter(165), 1.3));
+        painter.setBrush(wrapper);
+        painter.drawRoundedRect(body, 4.0, 4.0);
+    }
 
     QPainterPath cap;
     cap.moveTo(body.left() - width * 0.10, body.top());
-    cap.lineTo(body.center().x(), body.top() - width * 0.58);
+    cap.lineTo(body.center().x(), fireworkTipY(body));
     cap.lineTo(body.right() + width * 0.10, body.top());
     cap.closeSubpath();
-    painter.setBrush(color.lighter(145));
+    painter.setBrush(redGold ? QColor(0xF2, 0xC1, 0x62) : color.lighter(145));
     painter.drawPath(cap);
 
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(255, 229, 178, 195));
-    painter.drawRect(QRectF(body.left(), body.top() + body.height() * 0.19,
-                            body.width(), body.height() * 0.08));
+    if (!redGold) {
+        painter.setBrush(QColor(255, 229, 178, 195));
+        painter.drawRect(QRectF(body.left(), body.top() + body.height() * 0.19,
+                                body.width(), body.height() * 0.08));
+    }
+}
+
+void paintWoodPanel(QPainter& painter, const QRectF& rect) {
+    QLinearGradient board(rect.topLeft(), rect.bottomLeft());
+    board.setColorAt(0.0, QColor(0x4A, 0x2E, 0x1D));
+    board.setColorAt(0.45, QColor(0x35, 0x1F, 0x14));
+    board.setColorAt(1.0, QColor(0x24, 0x14, 0x0D));
+    painter.setPen(QPen(QColor(0x7A, 0x4C, 0x2E), 1.0));
+    painter.setBrush(board);
+    painter.drawRoundedRect(rect, 20, 20);
+
+    // Long, slightly wavy grain lines keep the balls and highlights readable.
+    for (int line = 0; line < 17; ++line) {
+        const qreal baseY = rect.top() + rect.height() * (line + 0.5) / 17.0;
+        const qreal amplitude = 1.2 + (line % 4) * 0.9;
+        QPainterPath path;
+        path.moveTo(rect.left() + 14.0, baseY);
+        const int segments = 14;
+        for (int segment = 1; segment <= segments; ++segment) {
+            const qreal x = rect.left() + 14.0 +
+                            (rect.width() - 28.0) * segment / segments;
+            const qreal y = baseY + std::sin(segment * 0.9 + line * 1.7) * amplitude;
+            path.lineTo(x, y);
+        }
+        QColor grain(0x9A, 0x63, 0x39, 20 + (line % 5) * 6);
+        painter.setPen(QPen(grain, (line % 3 == 0) ? 1.5 : 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(path);
+    }
 }
 
 }  // namespace
 
 SortingBoardWidget::SortingBoardWidget(QWidget* parent) : QWidget(parent) {
-    setMinimumSize(680, 500);
+    setMinimumSize(600, 500);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setCursor(Qt::PointingHandCursor);
     setAccessibleName(QStringLiteral("彩球分拣盘面"));
@@ -112,6 +185,23 @@ void SortingBoardWidget::setLampOwned(bool owned) {
         return;
     }
     lamp_ = owned;
+    update();
+    emit fireworkAnchorsChanged();
+}
+
+void SortingBoardWidget::setWoodOwned(bool owned) {
+    if (wood_ == owned) {
+        return;
+    }
+    wood_ = owned;
+    update();
+}
+
+void SortingBoardWidget::setRedGoldWrapper(bool owned) {
+    if (redGold_ == owned) {
+        return;
+    }
+    redGold_ = owned;
     update();
 }
 
@@ -162,6 +252,7 @@ void SortingBoardWidget::finishMoveAnimation() {
         }
     }
     update();
+    emit fireworkAnchorsChanged();
 }
 
 SortingBoardWidget::Layout SortingBoardWidget::computeLayout() const {
@@ -219,6 +310,25 @@ QPoint SortingBoardWidget::tubeCenter(int index) const {
         return QPoint();
     }
     return layout.tubes[static_cast<std::size_t>(index)].center().toPoint();
+}
+
+QRect SortingBoardWidget::shapeSelectorRect(int index) const {
+    if (!visuallyComplete(index)) {
+        return {};
+    }
+
+    const Layout layout = computeLayout();
+    const QRectF& tube = layout.tubes[static_cast<std::size_t>(index)];
+    const QRectF body = fireworkBody(tube);
+    const int width = std::min(110, qRound(tube.width()));
+    constexpr int height = 26;
+    return QRect(qRound(tube.center().x() - width / 2.0),
+                 qRound(fireworkTipY(body)) - height - 8, width, height);
+}
+
+void SortingBoardWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    emit fireworkAnchorsChanged();
 }
 
 int SortingBoardWidget::tubeAt(const QPoint& position) const {
@@ -314,7 +424,7 @@ void SortingBoardWidget::paintTube(QPainter& painter, const Layout& layout,
                         tube.width() * 0.46, 4.0);
 
     if (visuallyComplete(index)) {
-        paintUnlitFirework(painter, tube, ballColor(balls.front()));
+        paintUnlitFirework(painter, tube, ballColor(balls.front()), redGold_);
         return;
     }
 
@@ -399,25 +509,22 @@ void SortingBoardWidget::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
-    // Board panel.
-    QLinearGradient background(0, 0, 0, height());
-    background.setColorAt(0.0, QColor(0x1D, 0x12, 0x10));
-    background.setColorAt(0.7, QColor(0x18, 0x0F, 0x0D));
-    background.setColorAt(1.0, QColor(0x14, 0x0C, 0x0A));
-    painter.setPen(QPen(QColor(0x3D, 0x2A, 0x22), 1.0));
-    painter.setBrush(background);
-    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 20, 20);
+    // Board panel: the wood workbench replays the shop's material upgrade.
+    if (wood_) {
+        paintWoodPanel(painter, QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+    } else {
+        QLinearGradient background(0, 0, 0, height());
+        background.setColorAt(0.0, QColor(0x1D, 0x12, 0x10));
+        background.setColorAt(0.7, QColor(0x18, 0x0F, 0x0D));
+        background.setColorAt(1.0, QColor(0x14, 0x0C, 0x0A));
+        painter.setPen(QPen(QColor(0x3D, 0x2A, 0x22), 1.0));
+        painter.setBrush(background);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 20, 20);
+    }
 
     if (lamp_) {
         paintLampSign(painter, computeLayout().lampRect, false);
-    } else {
-        painter.setFont(bodyFont(10, QFont::DemiBold));
-        painter.setPen(QColor(0xE8, 0xC6, 0xA6, 70));
-        painter.drawText(QRectF(26, 16, width() - 52, 18),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("WORKBENCH  ·  SORT & PACK"));
-        painter.setPen(QPen(QColor(0xE8, 0xC6, 0xA6, 30), 1.0));
-        painter.drawLine(QPointF(26, 38), QPointF(std::min(width() - 26.0, 220.0), 38));
+
     }
 
     if (session_ == nullptr) {

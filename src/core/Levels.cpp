@@ -7,10 +7,9 @@ namespace {
 
 std::vector<LevelDefinition> buildLevels() {
     return {
-        LevelDefinition{1, {"RRR", "BBBR", "B"}, 30, false, 0, 2},
-        LevelDefinition{2, {"RRGB", "BBRR", "GGGB", "-"}, 30, false, 0, 3},
-        LevelDefinition{3, {"RRGB", "GRBR", "YGBY", "YYGB", "-", "-"}, 30, true, 10,
-                        4},
+        LevelDefinition{1, {"RRR", "BBBR", "B"}, 30, false, 2},
+        LevelDefinition{2, {"RRGB", "BBRR", "GGGB", "-"}, 30, false, 3},
+        LevelDefinition{3, {"RRGB", "GRBR", "YGBY", "YYGB", "-", "-"}, 30, true, 4},
     };
 }
 
@@ -56,7 +55,7 @@ std::optional<Puzzle> makePuzzle(int levelIndex, OrderType type) {
     if (level == nullptr) {
         return std::nullopt;
     }
-    if (type == OrderType::Preference && !level->offersPreference) {
+    if (type == OrderType::Preference && !level->offersOrderChallenge) {
         return std::nullopt;
     }
 
@@ -64,8 +63,9 @@ std::optional<Puzzle> makePuzzle(int levelIndex, OrderType type) {
     puzzle.level = level->index;
     puzzle.type = type;
     puzzle.baseReward = level->baseReward;
-    puzzle.preferenceTip = (type == OrderType::Preference) ? level->preferenceTip : 0;
+    puzzle.challengeTip = kChallengeTip;
     puzzle.colorCount = level->colorCount;
+    puzzle.offersOrderChallenge = level->offersOrderChallenge;
 
     for (const std::string& pattern : level->tubePatterns) {
         std::optional<Tube> tube = parseTubePattern(pattern);
@@ -75,6 +75,15 @@ std::optional<Puzzle> makePuzzle(int levelIndex, OrderType type) {
         puzzle.initialTubes.push_back(std::move(*tube));
     }
     return puzzle;
+}
+
+ChallengeOptions defaultChallenges(int levelIndex, OrderType type) {
+    ChallengeOptions options;
+    const LevelDefinition* level = findLevel(levelIndex);
+    options.ordered =
+        level != nullptr && level->offersOrderChallenge &&
+        type == OrderType::Preference;
+    return options;
 }
 
 bool replayRoute(SortingSession& session, const std::vector<std::string>& route) {
@@ -105,7 +114,7 @@ const std::vector<std::string>& referenceRoute(int levelIndex, OrderType type) {
     static const std::vector<std::string> empty;
     static const std::vector<std::string> level1 = {"BA", "CB"};
     static const std::vector<std::string> level2 = {"AD", "CD", "AC", "BA", "BA", "BD", "BD"};
-    static const std::vector<std::string> level3Preference = {
+    static const std::vector<std::string> level3Ordered = {
         "AE", "AF", "BA", "BE", "BA", "BF", "DB", "DF",
         "CD", "CE", "CF", "CD", "BE"};
     static const std::vector<std::string> level3Normal = {
@@ -119,7 +128,7 @@ const std::vector<std::string>& referenceRoute(int levelIndex, OrderType type) {
         return level2;
     }
     if (levelIndex == 3) {
-        return type == OrderType::Preference ? level3Preference : level3Normal;
+        return type == OrderType::Preference ? level3Ordered : level3Normal;
     }
     return empty;
 }

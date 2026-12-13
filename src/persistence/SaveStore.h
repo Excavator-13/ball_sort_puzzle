@@ -1,24 +1,38 @@
 #pragma once
 
+#include "core/Board.h"
 #include "core/Progress.h"
 
 #include <QJsonObject>
 #include <QString>
 
+#include <optional>
+
 namespace fireworks {
 
 struct SaveLoadResult {
     ProgressState state;
+    std::optional<RunSnapshot> run;
     bool ok = true;
     bool existed = false;
+    bool migratedFromV1 = false;
+    bool runDiscarded = false;
     QString error;
 
     bool usedFreshState() const { return !existed; }
 };
 
-/// Versioned JSON save of the out-of-run state.  Saves are written to a
-/// QSaveFile and committed atomically; callers replace their in-memory state
-/// only after save() reports success.
+/// Everything a version-2 save contains.  The run is absent when no order is
+/// waiting for delivery, which is how a successful delivery clears it.
+struct SaveData {
+    ProgressState progress;
+    std::optional<RunSnapshot> run;
+};
+
+/// Versioned JSON save of the out-of-run state plus the resumable current run.
+/// Saves are written to a QSaveFile and committed atomically; callers replace
+/// their in-memory state only after save() reports success.  The first write
+/// over a version-1 file keeps a copy next to it as `*.v1.backup.json`.
 class SaveStore {
 public:
     explicit SaveStore(QString filePath = QString());
@@ -28,20 +42,23 @@ public:
 
     QString filePath() const;
     void setFilePath(const QString& filePath);
+    QString backupFilePath() const;
 
     SaveLoadResult load() const;
-    bool save(const ProgressState& state, QString* error = nullptr);
+    bool save(const SaveData& data, QString* error = nullptr);
 
     /// Test seam for exercising the "write failed, retry" flow.
     void setWriteFailureForTesting(bool fail);
     bool writeFailureForTesting() const { return failWrites_; }
 
 private:
+    bool backupLegacyIfNeeded(QString* error);
+
     QString filePath_;
     bool failWrites_ = false;
 };
 
 QJsonObject progressToJson(const ProgressState& state);
-SaveLoadResult progressFromJson(const QJsonObject& object);
+QJsonObject runToJson(const RunSnapshot& snapshot);
 
 }  // namespace fireworks

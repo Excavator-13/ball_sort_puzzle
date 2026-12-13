@@ -3,11 +3,30 @@
 #include <algorithm>
 
 namespace fireworks {
+namespace {
+
+bool isAsciiSpace(unsigned int codepoint) {
+    return codepoint == 0x20 || codepoint == 0x09 || codepoint == 0x0A ||
+           codepoint == 0x0D;
+}
+
+bool isInvisibleFormat(unsigned int codepoint) {
+    return codepoint == 0x200B || codepoint == 0x200C || codepoint == 0x200D ||
+           (codepoint >= 0x200E && codepoint <= 0x200F) ||
+           (codepoint >= 0x2028 && codepoint <= 0x202F) ||
+           codepoint == 0x2060 ||
+           (codepoint >= 0x2066 && codepoint <= 0x2069) || codepoint == 0xFEFF;
+}
+
+}  // namespace
 
 bool ProgressState::operator==(const ProgressState& other) const {
     return version == other.version && balance == other.balance &&
            ownedItems == other.ownedItems &&
-           maxUnlockedLevel == other.maxUnlockedLevel;
+           equippedItems == other.equippedItems &&
+           customText == other.customText &&
+           maxUnlockedLevel == other.maxUnlockedLevel &&
+           finalLevelCompleted == other.finalLevelCompleted;
 }
 
 ProgressState newProgress() {
@@ -20,8 +39,12 @@ ProgressState newProgress() {
 
 const std::vector<ShopItem>& shopItems() {
     static const std::vector<ShopItem> items = {
-        ShopItem{kLampItemId, 30},
-        ShopItem{kStarItemId, 30},
+        ShopItem{kLampItemId, 30, ShopScene::Shop},
+        ShopItem{kWoodItemId, 15, ShopScene::Shop},
+        ShopItem{kStarItemId, 30, ShopScene::Show},
+        ShopItem{kTextItemId, 45, ShopScene::Text},
+        ShopItem{kWrapperItemId, 15, ShopScene::Craft},
+        ShopItem{kLakeItemId, 45, ShopScene::Show},
     };
     return items;
 }
@@ -35,16 +58,143 @@ const ShopItem* findShopItem(const std::string& id) {
     return nullptr;
 }
 
+bool isShapeItem(const std::string& id) {
+    return id == kStarItemId || id == kTextItemId;
+}
+
+bool isKnownItem(const std::string& id) { return findShopItem(id) != nullptr; }
+
 bool ownsItem(const ProgressState& state, const std::string& id) {
     return state.ownedItems.count(id) > 0;
+}
+
+bool isEquipped(const ProgressState& state, const std::string& id) {
+    return state.equippedItems.count(id) > 0;
 }
 
 bool ownsLamp(const ProgressState& state) { return ownsItem(state, kLampItemId); }
 
 bool ownsStar(const ProgressState& state) { return ownsItem(state, kStarItemId); }
 
+bool equipItem(ProgressState& state, const std::string& id) {
+    if (!isKnownItem(id) || !ownsItem(state, id)) {
+        return false;
+    }
+    state.equippedItems.insert(id);
+    return true;
+}
+
+bool unequipItem(ProgressState& state, const std::string& id) {
+    if (!ownsItem(state, id)) {
+        return false;
+    }
+    state.equippedItems.erase(id);
+    return true;
+}
+
+void normalizeEquipment(ProgressState& state) {
+    for (auto it = state.equippedItems.begin(); it != state.equippedItems.end();) {
+        if (!isKnownItem(*it) || !ownsItem(state, *it)) {
+            it = state.equippedItems.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+int customTextLength(const std::string& text) {
+    int count = 0;
+    for (std::size_t index = 0; index < text.size();) {
+        const unsigned char lead = static_cast<unsigned char>(text[index]);
+        std::size_t extra = 0;
+        if (lead < 0x80) {
+            extra = 0;
+        } else if ((lead >> 5) == 0x06) {
+            extra = 1;
+        } else if ((lead >> 4) == 0x0E) {
+            extra = 2;
+        } else if ((lead >> 3) == 0x1E) {
+            extra = 3;
+        } else {
+            return -1;
+        }
+        index += 1 + extra;
+        if (index > text.size()) {
+            return -1;
+        }
+        ++count;
+    }
+    return count;
+}
+
+TextValidation validateCustomText(const std::string& text) {
+    if (text.empty()) {
+        return TextValidation::Empty;
+    }
+
+    int count = 0;
+    bool hasVisible = false;
+    for (std::size_t index = 0; index < text.size();) {
+        const unsigned char lead = static_cast<unsigned char>(text[index]);
+        unsigned int codepoint = 0;
+        std::size_t extra = 0;
+        if (lead < 0x80) {
+            codepoint = lead;
+            extra = 0;
+        } else if ((lead >> 5) == 0x06) {
+            codepoint = lead & 0x1F;
+            extra = 1;
+        } else if ((lead >> 4) == 0x0E) {
+            codepoint = lead & 0x0F;
+            extra = 2;
+        } else if ((lead >> 3) == 0x1E) {
+            codepoint = lead & 0x07;
+            extra = 3;
+        } else {
+            return TextValidation::NotDisplayable;
+        }
+        index += 1;
+        if (index + extra > text.size()) {
+            return TextValidation::NotDisplayable;
+        }
+        for (std::size_t offset = 0; offset < extra; ++offset) {
+            const unsigned char continuation =
+                static_cast<unsigned char>(text[index + offset]);
+            if ((continuation & 0xC0) != 0x80) {
+                return TextValidation::NotDisplayable;
+            }
+            codepoint = (codepoint << 6) | (continuation & 0x3F);
+        }
+        index += extra;
+
+        if (codepoint < 0x20 || codepoint == 0x7F) {
+            return TextValidation::NotDisplayable;
+        }
+        if (codepoint >= 0x80 && codepoint <= 0x9F) {
+            return TextValidation::NotDisplayable;
+        }
+        if (isInvisibleFormat(codepoint)) {
+            return TextValidation::NotDisplayable;
+        }
+        if (!isAsciiSpace(codepoint) && codepoint != 0x3000 &&
+            codepoint != 0x2800 && codepoint != 0x3164) {
+            hasVisible = true;
+        }
+        ++count;
+    }
+
+    if (!hasVisible) {
+        return TextValidation::NotDisplayable;
+    }
+    if (count > 6) {
+        return TextValidation::TooLong;
+    }
+    return TextValidation::Ok;
+}
+
 PurchaseEvaluation evaluatePurchase(const ProgressState& state,
-                                    const std::string& itemId) {
+                                    const std::string& itemId,
+                                    const std::string& customText) {
     PurchaseEvaluation evaluation;
     evaluation.candidate = state;
 
@@ -57,6 +207,10 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
         evaluation.error = PurchaseError::AlreadyOwned;
         return evaluation;
     }
+    if (itemId == kTextItemId && validateCustomText(customText) != TextValidation::Ok) {
+        evaluation.error = PurchaseError::InvalidText;
+        return evaluation;
+    }
     if (state.balance < item->price) {
         evaluation.error = PurchaseError::InsufficientFunds;
         return evaluation;
@@ -64,7 +218,12 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
 
     evaluation.candidate.balance -= item->price;
     evaluation.candidate.ownedItems.insert(itemId);
+    evaluation.candidate.equippedItems.insert(itemId);
+    if (itemId == kTextItemId) {
+        evaluation.candidate.customText = customText;
+    }
     evaluation.candidate.version = kSaveVersion;
+    normalizeEquipment(evaluation.candidate);
     return evaluation;
 }
 
@@ -75,6 +234,7 @@ ProgressState applyDelivery(ProgressState state, int deliveredLevel, int reward,
     if (totalLevels > 0) {
         const int nextLevel = std::min(deliveredLevel + 1, totalLevels);
         state.maxUnlockedLevel = std::max(state.maxUnlockedLevel, nextLevel);
+        state.finalLevelCompleted |= deliveredLevel == totalLevels;
     }
     return state;
 }
