@@ -78,7 +78,6 @@ private:
     void confirmSwitch();
     void cancelSwitch();
     void showPage(QWidget* page);
-    QString purchaseMessage(const QString& itemId) const;
 
     std::unique_ptr<SaveStore> saveStore_;
     ChallengeClock::NowFn clock_;
@@ -98,8 +97,6 @@ private:
     std::optional<ProgressState> pendingPurchase_;
     QString pendingPurchaseItem_;
     std::optional<ProgressState> pendingEquip_;
-    QString pendingEquipItem_;
-    bool pendingEquipValue_ = false;
     std::optional<SaveData> pendingRunSave_;
 };
 

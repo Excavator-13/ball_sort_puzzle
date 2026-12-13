@@ -4,6 +4,7 @@
 #include "ui/SortingBoardWidget.h"
 #include "ui/Theme.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
@@ -15,8 +16,6 @@
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
-
-#include <algorithm>
 
 namespace ui {
 namespace {
@@ -70,31 +69,11 @@ void repolish(QWidget* widget) {
     widget->update();
 }
 
-QString timingHint(const Puzzle& puzzle, const ChallengeOptions& challenges,
-                   bool timedOut) {
-    if (!challenges.timed) {
-        return QStringLiteral("限时小费    未选挑战");
-    }
-    if (timedOut) {
-        return QStringLiteral("限时小费    已超时 · 未达成");
-    }
-    return QStringLiteral("限时小费    +%1 · 待达成").arg(money(puzzle.challengeTip));
-}
-
-QString orderHint(const Puzzle& puzzle, const ChallengeOptions& challenges,
-                  OrderChallengeStatus status) {
-    if (!puzzle.offersOrderChallenge || !challenges.ordered) {
-        return QStringLiteral("顺序小费    未选挑战");
-    }
-    switch (status) {
-        case OrderChallengeStatus::Met:
-            return QStringLiteral("顺序小费    +%1 · 已达成").arg(money(puzzle.challengeTip));
-        case OrderChallengeStatus::Conflict:
-            return QStringLiteral("顺序小费    未达成 · 顺序冲突");
-        case OrderChallengeStatus::Pending:
-        case OrderChallengeStatus::NotApplicable:
-        default:
-            return QStringLiteral("顺序小费    +%1 · 待达成").arg(money(puzzle.challengeTip));
+void setChallengeStatus(QLabel* label, const QString& text, const QString& state) {
+    label->setText(text);
+    if (label->property("state") != state) {
+        label->setProperty("state", state);
+        repolish(label);
     }
 }
 
@@ -119,9 +98,6 @@ void SortingPage::buildUi() {
 
     auto* titles = new QVBoxLayout();
     titles->setSpacing(2);
-    breadcrumb_ = makeLabel(QStringLiteral("工作台 / 第 1 关"), "sortingBreadcrumb");
-    breadcrumb_->setStyleSheet(QStringLiteral("color:#d99a55; letter-spacing:1px;"));
-    titles->addWidget(breadcrumb_);
     auto* titleRow = new QHBoxLayout();
     titleRow->setSpacing(10);
     title_ = makeLabel(QStringLiteral("第 1 关 · 玻璃橱窗"), "sortingTitle");
@@ -168,8 +144,6 @@ void SortingPage::buildUi() {
     auto* body = new QHBoxLayout();
     body->setSpacing(14);
 
-    auto* left = new QVBoxLayout();
-    left->setSpacing(10);
     auto* boardCard = new QFrame();
     boardCard->setObjectName(QStringLiteral("card"));
     auto* boardLayout = new QVBoxLayout(boardCard);
@@ -178,33 +152,9 @@ void SortingPage::buildUi() {
     board_->setObjectName(QStringLiteral("boardWidget"));
     connect(board_, &SortingBoardWidget::tubeClicked, this, &SortingPage::onTubeClicked);
     boardLayout->addWidget(board_);
-    left->addWidget(boardCard, 1);
-
-    auto* shapeFrame = new QFrame();
-    shapeFrame->setObjectName(QStringLiteral("softPanel"));
-    auto* shapeOuter = new QVBoxLayout(shapeFrame);
-    shapeOuter->setContentsMargins(14, 8, 14, 10);
-    shapeOuter->setSpacing(5);
-    auto* shapeTitleRow = new QHBoxLayout();
-    shapeTitleRow->addWidget(makeLabel(QStringLiteral("逐筒编排"), "caption"));
-    auto* shapeHint = makeLabel(
-        QStringLiteral("交货前为每筒选形状；不选就按默认形状燃放"), "caption");
-    shapeHint->setStyleSheet(QStringLiteral("color:#8c7462; font-size:11px;"));
-    shapeTitleRow->addWidget(shapeHint);
-    shapeTitleRow->addStretch(1);
-    shapeOuter->addLayout(shapeTitleRow);
-    auto* shapeContent = new QWidget();
-    shapeLayout_ = new QVBoxLayout(shapeContent);
-    shapeLayout_->setContentsMargins(0, 0, 0, 0);
-    shapeLayout_->setSpacing(4);
-    shapeOuter->addWidget(shapeContent);
-    shapeEmptyLabel_ = makeLabel(QStringLiteral("做出第一件成品后，可在这里为它选形状。"),
-                                 "shapeEmptyLabel");
-    shapeEmptyLabel_->setStyleSheet(QStringLiteral("color:#7f6a5b; font-size:11px;"));
-    shapeLayout_->addWidget(shapeEmptyLabel_);
-    shapePanel_ = shapeFrame;
-    left->addWidget(shapeFrame);
-    body->addLayout(left, 1);
+    connect(board_, &SortingBoardWidget::fireworkAnchorsChanged, this,
+            &SortingPage::positionShapeSelectors);
+    body->addWidget(boardCard, 1);
 
     auto* side = new QFrame();
     side->setObjectName(QStringLiteral("card"));
@@ -226,28 +176,6 @@ void SortingPage::buildUi() {
     info->setContentsMargins(2, 0, 2, 0);
     info->setSpacing(8);
 
-    info->addWidget(makeLabel(QStringLiteral("本单任务"), "sectionTitle"));
-    objectiveLabel_ = makeLabel(QString(), "sortingObjective");
-    objectiveLabel_->setWordWrap(true);
-    objectiveLabel_->setStyleSheet(QStringLiteral("font-size:12px; color:#cbb5a2;"));
-    info->addWidget(objectiveLabel_);
-
-    auto* rewardBox = new QFrame();
-    rewardBox->setObjectName(QStringLiteral("softPanel"));
-    auto* rewardLayout = new QVBoxLayout(rewardBox);
-    rewardLayout->setContentsMargins(12, 8, 12, 8);
-    rewardLayout->setSpacing(2);
-    baseRewardHint_ = makeLabel(QStringLiteral("基础报酬    ¥30"), "baseRewardHint");
-    baseRewardHint_->setStyleSheet(QStringLiteral("color:#f0dec9; font-size:12px;"));
-    rewardLayout->addWidget(baseRewardHint_);
-    timingRewardHint_ = makeLabel(QStringLiteral("限时小费    未选挑战"), "timingRewardHint");
-    timingRewardHint_->setStyleSheet(QStringLiteral("color:#cbb5a2; font-size:12px;"));
-    rewardLayout->addWidget(timingRewardHint_);
-    tipRewardHint_ = makeLabel(QStringLiteral("顺序小费    未选挑战"), "tipRewardHint");
-    tipRewardHint_->setStyleSheet(QStringLiteral("color:#cbb5a2; font-size:12px;"));
-    rewardLayout->addWidget(tipRewardHint_);
-    info->addWidget(rewardBox);
-
     auto* challengeBox = new QFrame();
     challengeBox->setObjectName(QStringLiteral("softPanel"));
     auto* challengeLayout = new QVBoxLayout(challengeBox);
@@ -255,81 +183,61 @@ void SortingPage::buildUi() {
     challengeLayout->setSpacing(4);
     auto* challengeTitleRow = new QHBoxLayout();
     challengeTitleRow->addWidget(makeLabel(QStringLiteral("挑战"), "caption"));
-    challengeLockLabel_ = makeLabel(QStringLiteral("首次选球后锁定"), "challengeLockLabel");
+    challengeLockLabel_ = makeLabel(QStringLiteral("已锁定"), "challengeLockLabel");
+    challengeLockLabel_->setToolTip(QStringLiteral("重开后可调整挑战"));
     challengeLockLabel_->setStyleSheet(
         QStringLiteral("color:#8c7462; font-size:11px;"));
     challengeTitleRow->addStretch(1);
     challengeTitleRow->addWidget(challengeLockLabel_);
     challengeLayout->addLayout(challengeTitleRow);
 
-    timedCheck_ = new QCheckBox(QStringLiteral("限时挑战 · 小费 +¥10"));
+    timedCheck_ = new QCheckBox();
     timedCheck_->setObjectName(QStringLiteral("timedChallengeCheck"));
+    timedCheck_->setToolTip(QStringLiteral("首次选球时开始计时"));
     timedCheck_->setCursor(Qt::PointingHandCursor);
     connect(timedCheck_, &QCheckBox::toggled, this,
             [this](bool) { applyChallengeSelection(); });
     challengeLayout->addWidget(timedCheck_);
 
-    timedLimitLabel_ = makeLabel(QString(), "timedLimitLabel");
-    timedLimitLabel_->setStyleSheet(QStringLiteral("color:#9b8467; font-size:11px;"));
-    challengeLayout->addWidget(timedLimitLabel_);
-
-    orderedCheck_ = new QCheckBox(QStringLiteral("顺序挑战 · 红先蓝后 +¥10"));
+    orderedCheck_ = new QCheckBox();
     orderedCheck_->setObjectName(QStringLiteral("orderChallengeCheck"));
     orderedCheck_->setCursor(Qt::PointingHandCursor);
     connect(orderedCheck_, &QCheckBox::toggled, this,
             [this](bool) { applyChallengeSelection(); });
     challengeLayout->addWidget(orderedCheck_);
 
-    timerLabel_ = makeLabel(QStringLiteral("未开启限时挑战"), "sortingTimerLabel");
-    timerLabel_->setStyleSheet(
-        QStringLiteral("color:#f3d7b2; font-size:12px; font-weight:600;"));
-    challengeLayout->addWidget(timerLabel_);
-
-    timeoutLabel_ = makeLabel(
-        QStringLiteral("已超时 · 仍可交货，只是失去限时小费"), "timeoutLabel");
-    timeoutLabel_->setStyleSheet(QStringLiteral("color:#ffc1b8; font-size:11px;"));
-    timeoutLabel_->hide();
-    challengeLayout->addWidget(timeoutLabel_);
+    auto addStatus = [challengeLayout](const QString& name, QLabel* status) {
+        auto* row = new QWidget();
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(makeLabel(name, "caption"));
+        layout->addStretch(1);
+        layout->addWidget(status, 0, Qt::AlignVCenter);
+        challengeLayout->addWidget(row);
+        return row;
+    };
+    timerLabel_ = makeLabel(QString(), "sortingTimerLabel");
+    timedStatusRow_ = addStatus(QStringLiteral("限时挑战"), timerLabel_);
+    orderStatus_ = makeLabel(QString(), "preferenceStatusLabel");
+    orderStatusRow_ = addStatus(QStringLiteral("顺序挑战"), orderStatus_);
+    orderDetail_ = makeLabel(QString(), "preferenceDetailLabel");
+    orderDetail_->setAlignment(Qt::AlignRight);
+    orderDetail_->setStyleSheet(QStringLiteral("color:#d9c4b2; font-size:11px;"));
+    challengeLayout->addWidget(orderDetail_);
     info->addWidget(challengeBox);
 
-    auto* orderPanel = new QFrame();
-    orderPanel->setObjectName(QStringLiteral("preferencePanel"));
-    orderPanel->setStyleSheet(
-        QStringLiteral("QFrame#preferencePanel { background:#2a1b15; "
-                       "border:1px solid #6b452c; border-left:4px solid #f3b35b; "
-                       "border-radius:12px; }"));
-    auto* orderLayout = new QVBoxLayout(orderPanel);
-    orderLayout->setContentsMargins(12, 8, 12, 8);
-    orderLayout->setSpacing(3);
-    auto* orderTitleRow = new QHBoxLayout();
-    orderTitleRow->addWidget(
-        makeLabel(QStringLiteral("顾客顺序 · 红色先、蓝色后"), "caption"));
-    orderTitleRow->addStretch(1);
-    orderStatus_ = makeLabel(QStringLiteral("未选挑战"), "preferenceStatusLabel");
-    orderTitleRow->addWidget(orderStatus_);
-    orderLayout->addLayout(orderTitleRow);
-    orderDetail_ = makeLabel(QString(), "preferenceDetailLabel");
-    orderDetail_->setWordWrap(true);
-    orderDetail_->setStyleSheet(QStringLiteral("color:#d9c4b2; font-size:11px;"));
-    orderLayout->addWidget(orderDetail_);
-    orderPanel_ = orderPanel;
-    info->addWidget(orderPanel);
+    completionPanel_ = new QWidget();
+    auto* completionLayout = new QVBoxLayout(completionPanel_);
+    completionLayout->setContentsMargins(0, 0, 0, 0);
+    completionLayout->addWidget(makeLabel(QStringLiteral("完成顺序"), "sectionTitle"));
 
-    auto* completionRow = new QHBoxLayout();
-    completionRow->addWidget(makeLabel(QStringLiteral("烟花完成顺序"), "sectionTitle"));
-    completionRow->addStretch(1);
-    completionSummary_ = makeLabel(QStringLiteral("尚无成品"), "completionSummary");
-    completionSummary_->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:11px;"));
-    completionRow->addWidget(completionSummary_);
-    info->addLayout(completionRow);
-
-    chipContainer_ = new QWidget();
-    chipContainer_->setObjectName(QStringLiteral("completionChips"));
-    chipContainer_->setMinimumHeight(32);
-    chipLayout_ = new QHBoxLayout(chipContainer_);
+    auto* chips = new QWidget();
+    chips->setObjectName(QStringLiteral("completionChips"));
+    chipLayout_ = new QHBoxLayout(chips);
     chipLayout_->setContentsMargins(0, 0, 0, 0);
     chipLayout_->setSpacing(5);
-    info->addWidget(chipContainer_);
+    completionLayout->addWidget(chips);
+    info->addWidget(completionPanel_);
     info->addStretch(1);
 
     scroll->setWidget(scrollContent);
@@ -389,7 +297,7 @@ void SortingPage::buildUi() {
     promptLayout->setContentsMargins(10, 8, 10, 8);
     promptLayout->setSpacing(6);
     auto* promptText = makeLabel(
-        QStringLiteral("确定放弃本单？移球进度会清除，余额和关卡进度不变。"),
+        QStringLiteral("放弃本单并清除移球进度？"),
         "abandonPromptText");
     promptText->setWordWrap(true);
     promptText->setStyleSheet(QStringLiteral("color:#f0cfc7; font-size:11px;"));
@@ -437,12 +345,7 @@ void SortingPage::buildUi() {
 void SortingPage::setSession(SortingSession* session) {
     session_ = session;
     configTubes_.clear();
-    shapeCombos_.clear();
-    clearLayout(shapeLayout_);
-    shapeEmptyLabel_ = makeLabel(
-        QStringLiteral("做出第一件成品后，可在这里为它选形状。"), "shapeEmptyLabel");
-    shapeEmptyLabel_->setStyleSheet(QStringLiteral("color:#7f6a5b; font-size:11px;"));
-    shapeLayout_->addWidget(shapeEmptyLabel_);
+    clearShapeSelectors();
 
     clearSaveError();
     setMessage(QString(), false);
@@ -484,11 +387,6 @@ void SortingPage::refresh() {
     refreshOrderPanel();
     refreshCompletion();
     refreshButtons();
-    if (session_->timerRunning() && !timerRefresh_->isActive()) {
-        timerRefresh_->start();
-    } else if (!session_->timerRunning() && timerRefresh_->isActive()) {
-        timerRefresh_->stop();
-    }
 }
 
 void SortingPage::refreshHeader() {
@@ -496,34 +394,10 @@ void SortingPage::refreshHeader() {
     title_->setText(QStringLiteral("第 %1 关 · %2")
                         .arg(puzzle.level)
                         .arg(levelTitle(puzzle.level)));
-    breadcrumb_->setText(QStringLiteral("工作台 / 第 %1 关").arg(puzzle.level));
     orderBadge_->setText(orderTypeName(puzzle.type));
     balanceLabel_->setText(money(balance_));
 
-    QString challengeText = QStringLiteral("基础报酬 %1").arg(money(puzzle.baseReward));
-    if (session_->challenges().timed) {
-        challengeText += QStringLiteral(" · 限时 +%1").arg(money(puzzle.challengeTip));
-    }
-    if (puzzle.offersOrderChallenge && session_->challenges().ordered) {
-        challengeText += QStringLiteral(" · 顺序 +%1").arg(money(puzzle.challengeTip));
-    }
-    rewardLabel_->setText(challengeText);
-    baseRewardHint_->setText(
-        QStringLiteral("基础报酬    %1").arg(money(puzzle.baseReward)));
-
-    if (puzzle.level == 1) {
-        objectiveLabel_->setText(
-            QStringLiteral("把彩球分拣成完整烟花。装满四颗同色球的那根管会直接变成烟花。"));
-    } else if (puzzle.level == 2) {
-        objectiveLabel_->setText(
-            QStringLiteral("借用空管周转，把红、绿、蓝三种彩球分别做成烟花。"));
-    } else if (session_->challenges().ordered) {
-        objectiveLabel_->setText(
-            QStringLiteral("四种颜色都要做成烟花。挑战要求红色第一个、蓝色最后一个完成。"));
-    } else {
-        objectiveLabel_->setText(
-            QStringLiteral("四种颜色都要做成烟花。勾选挑战可额外赚取小费。"));
-    }
+    rewardLabel_->setText(QStringLiteral("基础报酬 %1").arg(money(puzzle.baseReward)));
 }
 
 void SortingPage::refreshChallenges() {
@@ -538,48 +412,38 @@ void SortingPage::refreshChallenges() {
     orderedCheck_->setEnabled(editable);
     orderedCheck_->setVisible(puzzle.offersOrderChallenge);
 
-    if (puzzle.level == 1) {
-        timedLimitLabel_->setText(QStringLiteral("本关限时 30 秒"));
-    } else if (puzzle.level == 2) {
-        timedLimitLabel_->setText(QStringLiteral("本关限时 60 秒"));
-    } else {
-        timedLimitLabel_->setText(
-            QStringLiteral("本关限时 90 秒；同时选顺序挑战为 120 秒"));
-    }
-    challengeLockLabel_->setText(
-        editable ? QStringLiteral("首次选球后锁定 · 重开可改")
-                 : QStringLiteral("已锁定 · 重开可改"));
-
-    timingRewardHint_->setText(
-        timingHint(puzzle, session_->challenges(), session_->timedOut()));
-    tipRewardHint_->setText(orderHint(puzzle, session_->challenges(),
-                                      session_->orderChallengeStatus()));
+    const int limit = fireworks::challengeTimeLimitSeconds(
+        puzzle.level, ChallengeOptions{true, session_->challenges().ordered});
+    timedCheck_->setText(QStringLiteral("限时 %1 秒 · +%2")
+                             .arg(limit)
+                             .arg(money(puzzle.challengeTip)));
+    orderedCheck_->setText(QStringLiteral("红色第一、蓝色最后 · +%1")
+                               .arg(money(puzzle.challengeTip)));
+    challengeLockLabel_->setVisible(!editable);
 }
 
 void SortingPage::refreshTiming() {
     if (session_ == nullptr) {
         return;
     }
-    const int limit = session_->timeLimitSeconds();
     const bool timed = session_->challenges().timed;
-    const bool timedOut = session_->timedOut();
-
-    if (!timed) {
-        timerLabel_->setText(QStringLiteral("未开启限时挑战"));
-    } else if (timedOut) {
-        timerLabel_->setText(
-            QStringLiteral("已超时 · 限时 %1 秒").arg(limit));
-    } else if (!session_->challengesLocked()) {
-        timerLabel_->setText(
-            QStringLiteral("计时 0 / %1 秒（首次选球开始）").arg(limit));
-    } else {
-        timerLabel_->setText(QStringLiteral("计时 %1 / %2 秒")
-                                 .arg(session_->elapsedSeconds())
-                                 .arg(limit));
+    timedStatusRow_->setVisible(timed);
+    if (timed) {
+        const QString elapsed = QStringLiteral("计时 %1 / %2 秒")
+                                    .arg(session_->elapsedSeconds())
+                                    .arg(session_->timeLimitSeconds());
+        timerLabel_->setToolTip(elapsed);
+        if (session_->timedOut()) {
+            setChallengeStatus(timerLabel_, QStringLiteral("已超时"), QStringLiteral("conflict"));
+        } else if (session_->isSolved()) {
+            setChallengeStatus(timerLabel_,
+                               QStringLiteral("已达成 · 小费 +%1")
+                                   .arg(money(session_->puzzle().challengeTip)),
+                               QStringLiteral("met"));
+        } else {
+            setChallengeStatus(timerLabel_, elapsed, QStringLiteral("pending"));
+        }
     }
-    timeoutLabel_->setVisible(timed && timedOut);
-    timingRewardHint_->setText(
-        timingHint(session_->puzzle(), session_->challenges(), timedOut));
     if (session_->timerRunning() && !timerRefresh_->isActive()) {
         timerRefresh_->start();
     } else if (!session_->timerRunning() && timerRefresh_->isActive()) {
@@ -588,89 +452,51 @@ void SortingPage::refreshTiming() {
 }
 
 void SortingPage::refreshOrderPanel() {
-    const Puzzle& puzzle = session_->puzzle();
-    orderPanel_->setVisible(puzzle.offersOrderChallenge);
-    if (!puzzle.offersOrderChallenge) {
-        return;
-    }
-
-    if (!session_->challenges().ordered) {
-        orderStatus_->setText(QStringLiteral("未选挑战"));
-        orderStatus_->setProperty("state", QStringLiteral("pending"));
-        orderDetail_->setText(
-            QStringLiteral("勾选顺序挑战后，红色须第一个完成、蓝色须最后一个完成，小费 +¥10。"));
-        repolish(orderStatus_);
-        return;
-    }
-
+    const bool ordered = session_->challenges().ordered;
     const OrderChallengeStatus status = session_->orderChallengeStatus();
+    orderStatusRow_->setVisible(ordered);
+    orderDetail_->setVisible(ordered && status == OrderChallengeStatus::Conflict);
+    if (!ordered) {
+        return;
+    }
+
     switch (status) {
         case OrderChallengeStatus::Met:
-            orderStatus_->setText(
-                QStringLiteral("已达成 · 小费 +%1").arg(money(puzzle.challengeTip)));
-            orderStatus_->setProperty("state", QStringLiteral("met"));
-            orderDetail_->setText(QStringLiteral("红色第一、蓝色最后，交货时可领取小费。"));
+            setChallengeStatus(orderStatus_,
+                               QStringLiteral("已达成 · 小费 +%1")
+                                   .arg(money(session_->puzzle().challengeTip)),
+                               QStringLiteral("met"));
             break;
         case OrderChallengeStatus::Conflict:
-            orderStatus_->setText(QStringLiteral("顺序冲突"));
-            orderStatus_->setProperty("state", QStringLiteral("conflict"));
-            if (!session_->completionOrder().empty() &&
-                session_->completionOrder().front() != Color::Red) {
-                orderDetail_->setText(
-                    QStringLiteral("第一个成品不是红色，本单只能领取基础报酬。撤销可重试。"));
-            } else {
-                orderDetail_->setText(
-                    QStringLiteral("蓝色提前做成了，本单只能领取基础报酬。撤销可重试。"));
-            }
+            setChallengeStatus(orderStatus_, QStringLiteral("顺序冲突"), QStringLiteral("conflict"));
+            orderDetail_->setText(session_->completionOrder().front() != Color::Red
+                                      ? QStringLiteral("红色未排在第一发")
+                                      : QStringLiteral("蓝色提前完成"));
             break;
-        case OrderChallengeStatus::Pending:
-        case OrderChallengeStatus::NotApplicable:
         default:
-            orderStatus_->setText(QStringLiteral("待达成"));
-            orderStatus_->setProperty("state", QStringLiteral("pending"));
-            orderDetail_->setText(
-                session_->completionOrder().empty()
-                    ? QStringLiteral("目标：红色第一个做成，蓝色最后一个做成。")
-                    : QStringLiteral("红色已占首位；蓝色要留到最后。"));
+            setChallengeStatus(orderStatus_, QStringLiteral("待达成"), QStringLiteral("pending"));
             break;
     }
-    repolish(orderStatus_);
 }
 
 void SortingPage::refreshCompletion() {
     const std::vector<Color>& order = session_->completionOrder();
-    if (order.empty()) {
-        completionSummary_->setText(QStringLiteral("尚无成品"));
-    } else {
-        QStringList names;
-        for (Color color : order) {
-            names.append(colorNameZh(color));
-        }
-        completionSummary_->setText(names.join(QStringLiteral(" → ")));
-    }
-
+    completionPanel_->setVisible(!order.empty());
     clearLayout(chipLayout_);
-    if (order.empty()) {
-        auto* empty = makeLabel(QStringLiteral("做出第一件成品后显示在这里"), "chipPlaceholder");
-        empty->setStyleSheet(QStringLiteral("color:#7f6a5b; font-size:11px;"));
-        chipLayout_->addWidget(empty);
-        chipLayout_->addStretch(1);
-    } else {
-        for (std::size_t index = 0; index < order.size(); ++index) {
-            chipLayout_->addWidget(makeChip(order[index], static_cast<int>(index) + 1));
-            if (index + 1 < order.size()) {
-                auto* arrow = makeLabel(QStringLiteral("→"));
-                arrow->setStyleSheet(QStringLiteral("color:#7f6a5b;"));
-                chipLayout_->addWidget(arrow);
-            }
+    for (std::size_t index = 0; index < order.size(); ++index) {
+        chipLayout_->addWidget(makeChip(order[index], static_cast<int>(index) + 1));
+        if (index + 1 < order.size()) {
+            auto* arrow = makeLabel(QStringLiteral("→"));
+            arrow->setStyleSheet(QStringLiteral("color:#7f6a5b;"));
+            chipLayout_->addWidget(arrow);
         }
-        chipLayout_->addStretch(1);
     }
+    chipLayout_->addStretch(1);
 
-    updateShapeRows();
+    updateShapeSelectors();
 }
 
-void SortingPage::updateShapeRows() {
+void SortingPage::updateShapeSelectors() {
     std::vector<int> tubes;
     for (Color color : session_->completionOrder()) {
         const int tube = session_->completedTubeFor(color);
@@ -680,95 +506,78 @@ void SortingPage::updateShapeRows() {
     }
 
     if (tubes != configTubes_) {
-        rebuildShapeRows(tubes);
+        rebuildShapeSelectors(tubes);
         configTubes_ = tubes;
-        return;
     }
-
-    for (const auto& entry : shapeCombos_) {
-        QComboBox* combo = entry.second;
-        const FireworkShape shape = session_->tubeShape(entry.first);
-        const QSignalBlocker blocker(combo);
-        int index = combo->findData(static_cast<int>(shape));
-        if (index < 0) {
-            index = combo->findData(static_cast<int>(FireworkShape::Default));
-        }
-        if (index >= 0) {
-            combo->setCurrentIndex(index);
-        }
-    }
+    positionShapeSelectors();
 }
 
-void SortingPage::rebuildShapeRows(const std::vector<int>& tubes) {
-    clearLayout(shapeLayout_);
-    shapeCombos_.clear();
-
-    if (tubes.empty()) {
-        shapeEmptyLabel_ = makeLabel(
-            QStringLiteral("做出第一件成品后，可在这里为它选形状。"), "shapeEmptyLabel");
-        shapeEmptyLabel_->setStyleSheet(QStringLiteral("color:#7f6a5b; font-size:11px;"));
-        shapeLayout_->addWidget(shapeEmptyLabel_);
-        return;
+void SortingPage::clearShapeSelectors() {
+    for (const auto& entry : shapeCombos_) {
+        delete entry.second;
     }
+    shapeCombos_.clear();
+}
 
-    for (std::size_t sequence = 0; sequence < tubes.size(); ++sequence) {
-        const int tube = tubes[sequence];
-        const Color color = session_->tubes()[static_cast<std::size_t>(tube)].front();
+void SortingPage::rebuildShapeSelectors(const std::vector<int>& tubes) {
+    clearShapeSelectors();
 
-        auto* row = new QWidget();
-        auto* rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, 0, 0, 0);
-        rowLayout->setSpacing(8);
-
-        auto* dot = new QLabel();
-        dot->setFixedSize(10, 10);
-        dot->setStyleSheet(QStringLiteral("background-color:%1; border-radius:5px;")
-                               .arg(colorHex(color)));
-        rowLayout->addWidget(dot, 0, Qt::AlignVCenter);
-
-        auto* label = makeLabel(
-            QStringLiteral("第 %1 发 · %2").arg(sequence + 1).arg(colorNameZh(color)),
-            nullptr);
-        label->setStyleSheet(QStringLiteral("color:#e7d3c2; font-size:11px;"));
-        label->setMinimumWidth(76);
-        rowLayout->addWidget(label);
-
-        auto* combo = new QComboBox();
+    const bool hasChoices = loadout_.starOwned || loadout_.textOwned;
+    for (const int tube : tubes) {
+        auto* combo = new QComboBox(board_);
         combo->setObjectName(QStringLiteral("shapeCombo%1").arg(tube));
-        combo->setMinimumHeight(26);
+        const Color color = session_->tubes()[static_cast<std::size_t>(tube)].front();
+        combo->setAccessibleName(QStringLiteral("%1烟花形状").arg(colorNameZh(color)));
         combo->setStyleSheet(
-            QStringLiteral("QComboBox { background:#241813; border:1px solid #4a3328; "
-                           "border-radius:7px; padding:2px 8px; font-size:11px; }"));
-        combo->addItem(QStringLiteral("默认 · %1").arg(shapeName(loadout_.defaultShape())),
+            QStringLiteral("QComboBox { background:#241813; border:1px solid #805f43; "
+                           "border-radius:7px; padding:2px 18px 2px 6px; font-size:12px; }"
+                           "QComboBox::drop-down { width:18px; border:0; }"));
+        combo->addItem(hasChoices ? QStringLiteral("随装备") : shapeName(FireworkShape::Circle),
                        static_cast<int>(FireworkShape::Default));
-        combo->addItem(shapeName(FireworkShape::Circle),
-                       static_cast<int>(FireworkShape::Circle));
+        if (hasChoices) {
+            combo->addItem(shapeName(FireworkShape::Circle),
+                           static_cast<int>(FireworkShape::Circle));
+        }
         if (loadout_.starOwned) {
             combo->addItem(shapeName(FireworkShape::Star),
                            static_cast<int>(FireworkShape::Star));
         }
         if (loadout_.textOwned) {
-            combo->addItem(
-                QStringLiteral("文字 · %1").arg(loadout_.customText),
-                static_cast<int>(FireworkShape::Text));
+            combo->addItem(QStringLiteral("文字 · %1").arg(loadout_.customText),
+                           static_cast<int>(FireworkShape::Text));
         }
-        const int current =
-            combo->findData(static_cast<int>(session_->tubeShape(tube)));
+        combo->view()->setMinimumWidth(combo->sizeHint().width());
+        const int current = combo->findData(static_cast<int>(session_->tubeShape(tube)));
         if (current >= 0) {
             combo->setCurrentIndex(current);
         }
-        connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-                [this, tube, combo](int index) {
-                    const FireworkShape shape = static_cast<FireworkShape>(
-                        combo->itemData(index).toInt());
-                    if (session_ != nullptr && session_->setTubeShape(tube, shape)) {
-                        refreshButtons();
+        const auto updateTooltip = [this, combo]() {
+            combo->setToolTip(combo->currentData().toInt() ==
+                                      static_cast<int>(FireworkShape::Default)
+                                  ? shapeName(loadout_.defaultShape())
+                                  : combo->currentText());
+        };
+        updateTooltip();
+        connect(combo, &QComboBox::currentIndexChanged, this,
+                [this, tube, combo, updateTooltip](int index) {
+                    updateTooltip();
+                    const auto shape = static_cast<FireworkShape>(combo->itemData(index).toInt());
+                    if (session_->setTubeShape(tube, shape)) {
                         emit runChanged();
                     }
                 });
-        rowLayout->addWidget(combo, 1);
-        shapeLayout_->addWidget(row);
         shapeCombos_[tube] = combo;
+    }
+}
+
+void SortingPage::positionShapeSelectors() {
+    for (const auto& [tube, combo] : shapeCombos_) {
+        const QRect bounds = board_->shapeSelectorRect(tube);
+        if (!bounds.isEmpty()) {
+            combo->setGeometry(bounds);
+        }
+        combo->setEnabled(!session_->delivered() && combo->count() > 1);
+        combo->setVisible(!bounds.isEmpty());
     }
 }
 
@@ -784,7 +593,7 @@ void SortingPage::refreshButtons() {
         return;
     }
     if (!session_->isSolved()) {
-        deliverButton_->setText(QStringLiteral("交货（做完所有烟花后开放）"));
+        deliverButton_->setText(QStringLiteral("交货"));
         return;
     }
     int total = puzzle.baseReward;

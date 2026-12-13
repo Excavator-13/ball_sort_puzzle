@@ -2,6 +2,7 @@
 
 #include "core/Levels.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,7 +10,6 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 #include <algorithm>
 #include <cmath>
@@ -235,12 +235,17 @@ bool parseRun(const QJsonObject& object, RunSnapshot* run) {
 SaveStore::SaveStore(QString filePath) : filePath_(std::move(filePath)) {}
 
 QString SaveStore::defaultFilePath() {
-    QString directory =
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    if (directory.isEmpty()) {
-        directory = QDir::homePath() + QStringLiteral("/.fireworks-shop");
+    QDir directory(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+    QDir bundle = directory;
+    if (bundle.dirName() == QStringLiteral("MacOS") && bundle.cdUp() &&
+        bundle.dirName() == QStringLiteral("Contents") && bundle.cdUp() &&
+        bundle.dirName().endsWith(QStringLiteral(".app"), Qt::CaseInsensitive) &&
+        bundle.cdUp()) {
+        directory = bundle;
     }
-    return directory + QStringLiteral("/progress.json");
+#endif
+    return directory.filePath(QStringLiteral("fireworks-save/progress.json"));
 }
 
 QString SaveStore::filePath() const {

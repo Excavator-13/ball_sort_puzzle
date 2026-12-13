@@ -44,6 +44,7 @@ signals:
 
 protected:
     void hideEvent(QHideEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     struct CardState {
@@ -58,8 +59,7 @@ private:
     };
 
     void buildUi();
-    CardState& addCard(const std::string& id, const QString& title, ShopScene scene,
-                       const QString& description, QWidget* preview,
+    CardState& addCard(const std::string& id, const QString& title, QWidget* preview,
                        const QString& suffix, const QString& trialObjectName,
                        bool textCard);
     void refresh();
@@ -68,10 +68,12 @@ private:
     QString itemName(const std::string& id) const;
     QString draftText() const;
     void updateTextPreview();
+    void positionOverlay(QFrame* panel);
 
     ProgressState progress_ = newProgress();
     std::map<std::string, CardState> cards_;
     QLabel* balanceLabel_ = nullptr;
+    QFrame* notice_ = nullptr;
     QLabel* messageLabel_ = nullptr;
     QPushButton* retryButton_ = nullptr;
     QFrame* textPrompt_ = nullptr;

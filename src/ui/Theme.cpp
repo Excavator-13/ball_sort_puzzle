@@ -95,20 +95,6 @@ QString levelTitle(int level) {
     return QStringLiteral("烟花铺");
 }
 
-QString levelSubtitle(int level) {
-    switch (level) {
-        case 1:
-            return QStringLiteral("先把红色彩球凑成一管，试做第一支烟花。");
-        case 2:
-            return QStringLiteral("借助空管周转，把三种颜色依次做成烟花。");
-        case 3:
-            return QStringLiteral("同一盘面两种订单：普通单稳妥，偏好单可拿小费。");
-        default:
-            break;
-    }
-    return QString();
-}
-
 QString orderTypeName(OrderType type) {
     return type == OrderType::Preference ? QStringLiteral("偏好单")
                                          : QStringLiteral("普通单");

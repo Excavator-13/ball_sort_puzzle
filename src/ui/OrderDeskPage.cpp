@@ -53,17 +53,7 @@ void OrderDeskPage::buildUi() {
     connect(back, &QPushButton::clicked, this, &OrderDeskPage::backRequested);
     header->addWidget(back, 0, Qt::AlignVCenter);
 
-    auto* titles = new QVBoxLayout();
-    titles->setSpacing(2);
-    auto* eyebrow = makeLabel(QStringLiteral("FIREWORKS SHOP  ·  ORDER HISTORY"), "caption");
-    eyebrow->setStyleSheet(QStringLiteral("color:#d99a55; letter-spacing:2px;"));
-    titles->addWidget(eyebrow);
-    titles->addWidget(makeLabel(QStringLiteral("历史订单"), "pageTitle"));
-    auto* subtitle = makeLabel(
-        QStringLiteral("三关固定盘面：重接已开放订单，或继续当前未交货的一单。"), "muted");
-    subtitle->setStyleSheet(QStringLiteral("font-size:13px;"));
-    titles->addWidget(subtitle);
-    header->addLayout(titles, 1);
+    header->addWidget(makeLabel(QStringLiteral("历史订单"), "pageTitle"), 1);
 
     auto* balanceCard = new QFrame();
     balanceCard->setObjectName(QStringLiteral("card"));
@@ -146,13 +136,6 @@ void OrderDeskPage::buildUi() {
     errorRow->addWidget(retryButton_, 0, Qt::AlignVCenter);
     root->addLayout(errorRow);
 
-    auto* sectionRow = new QHBoxLayout();
-    sectionRow->addWidget(makeLabel(QStringLiteral("三关订单"), "sectionTitle"));
-    sectionRow->addStretch(1);
-    sectionRow->addWidget(
-        makeLabel(QStringLiteral("完成上一关交货后开放下一关 · 已开放订单可重玩"), "caption"));
-    root->addLayout(sectionRow);
-
     auto* cardsRow = new QHBoxLayout();
     cardsRow->setSpacing(14);
     const std::vector<LevelDefinition>& levels = levelDefinitions();
@@ -180,43 +163,21 @@ void OrderDeskPage::buildUi() {
         layout->addLayout(topRow);
 
         layout->addWidget(makeLabel(levelTitle(level.index), "cardTitle"));
-        auto* description = makeLabel(levelSubtitle(level.index), "muted");
-        description->setWordWrap(true);
-        description->setMinimumHeight(36);
-        layout->addWidget(description);
-
         auto* preview = new MiniBoardWidget();
         const std::optional<Puzzle> puzzle = makePuzzle(level.index, OrderType::Normal);
         if (puzzle) {
             preview->setTubes(puzzle->initialTubes);
         }
         layout->addWidget(preview);
-        if (puzzle) {
-            int ballCount = 0;
-            for (const Tube& tube : puzzle->initialTubes) {
-                ballCount += static_cast<int>(tube.size());
-            }
-            auto* stats = makeLabel(
-                QStringLiteral("盘面 %1 根管 · %2 颗彩球 · %3 种颜色")
-                    .arg(puzzle->initialTubes.size())
-                    .arg(ballCount)
-                    .arg(puzzle->colorCount),
-                "caption");
-            stats->setAlignment(Qt::AlignCenter);
-            layout->addWidget(stats);
-        }
         layout->addStretch(1);
 
-        auto* reward = makeLabel(
-            QStringLiteral("基础报酬  %1 · 挑战小费各 +%2")
-                .arg(money(level.baseReward))
-                .arg(money(kChallengeTip)),
-            "caption");
+        auto* reward = makeLabel(QStringLiteral("基础报酬 %1").arg(money(level.baseReward)),
+                                 "caption");
         reward->setStyleSheet(QStringLiteral("color:#e7cba9; font-size:11px;"));
         layout->addWidget(reward);
         if (level.offersOrderChallenge) {
             layout->addWidget(makeLabel(
-                QStringLiteral("可加选顺序挑战：红色先完成、蓝色最后完成"), "caption"));
+                QStringLiteral("偏好 · 红色第一、蓝色最后"), "caption"));
         }
 
         entry.normal = new QPushButton(level.index == 1
@@ -236,7 +197,7 @@ void OrderDeskPage::buildUi() {
 
         if (level.offersOrderChallenge) {
             entry.preference =
-                new QPushButton(QStringLiteral("接偏好单 · 预选顺序挑战"));
+                new QPushButton(QStringLiteral("接偏好单"));
             entry.preference->setObjectName(QStringLiteral("acceptLevel3Preference"));
             entry.preference->setProperty("accent", true);
             entry.preference->setCursor(Qt::PointingHandCursor);
@@ -252,12 +213,6 @@ void OrderDeskPage::buildUi() {
         cardsRow->addWidget(card, 1);
     }
     root->addLayout(cardsRow, 1);
-
-    auto* footer = makeLabel(
-        QStringLiteral("提示：选中一根管后，空管或同色顶球的目标管会亮起。每次交货结算一次，重玩同酬。"),
-        "caption");
-    footer->setAlignment(Qt::AlignCenter);
-    root->addWidget(footer);
 }
 
 void OrderDeskPage::setProgress(const ProgressState& progress) {
@@ -290,7 +245,7 @@ void OrderDeskPage::showSwitchPrompt(const QString& targetLabel) {
         return;
     }
     switchLabel_->setText(
-        QStringLiteral("当前订单尚未交货。切换到「%1」会放弃本单进度（余额和关卡不变）。")
+        QStringLiteral("切换到「%1」并放弃当前进度？")
             .arg(targetLabel));
     switchPrompt_->show();
 }
@@ -316,6 +271,7 @@ void OrderDeskPage::clearSaveError() {
 void OrderDeskPage::refresh() {
     balanceLabel_->setText(money(progress_.balance));
 
+    runLabel_->setVisible(hasRun_);
     if (hasRun_) {
         runLabel_->setText(
             QStringLiteral("当前：第 %1 关 · %2%3")
@@ -326,7 +282,6 @@ void OrderDeskPage::refresh() {
             QStringLiteral("继续第 %1 关").arg(runLevel_));
         resumeButton_->show();
     } else {
-        runLabel_->setText(QStringLiteral("当前没有未交货的订单。从下方选择一单开始。"));
         resumeButton_->hide();
     }
 
@@ -369,8 +324,8 @@ void OrderDeskPage::refresh() {
         if (card.preference != nullptr) {
             card.preference->setText(
                 deliveredBefore
-                    ? QStringLiteral("重玩偏好单 · 预选顺序挑战")
-                    : QStringLiteral("接偏好单 · 预选顺序挑战"));
+                    ? QStringLiteral("重玩偏好单")
+                    : QStringLiteral("接偏好单"));
         }
     }
 }

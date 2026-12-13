@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -222,9 +223,8 @@ void UiWalkthroughTest::startupOpensWorkbenchWithLevelOne() {
     QVERIFY(!window.session()->challenges().timed);
     QVERIFY(!window.session()->challengesLocked());
     QCOMPARE(labelText(window, "sortingBalance"), QStringLiteral("¥0"));
-    QVERIFY(labelText(window, "sortingTimerLabel").contains(QStringLiteral("未开启")));
-    QVERIFY(window.findChild<QCheckBox*>(QStringLiteral("timedChallengeCheck")) !=
-            nullptr);
+    QVERIFY(!isVisible(window, "sortingTimerLabel"));
+    QVERIFY(isVisible(window, "timedChallengeCheck"));
     QVERIFY(findWidget(window, "orderChallengeCheck") != nullptr);
     QVERIFY(findButton(window, "historyButton") != nullptr);
     QVERIFY(findButton(window, "sortingShopButton") != nullptr);
@@ -407,7 +407,16 @@ void UiWalkthroughTest::timedChallengeCountsPausesAndStops() {
     clock.advance(9000);
     QTest::qWait(250);
     QCOMPARE(window.session()->elapsedMs(), finalElapsed);
+    QCOMPARE(labelText(window, "sortingTimerLabel"),
+             QStringLiteral("已达成 · 小费 +¥10"));
+    clickButton(window, "undoButton");
+    QVERIFY(window.session()->timerRunning());
     QVERIFY(labelText(window, "sortingTimerLabel").contains(QStringLiteral("计时")));
+    clickTube(window, 2);
+    clickTube(window, 1);
+    QVERIFY(window.session()->isSolved());
+    QCOMPARE(labelText(window, "sortingTimerLabel"),
+             QStringLiteral("已达成 · 小费 +¥10"));
 
     clickButton(window, "deliverButton");
     QTest::qWait(300);
@@ -440,8 +449,8 @@ void UiWalkthroughTest::timedOutKeepsBaseReward() {
     clock.advance(31000);  // one second past the level-1 limit
     QTest::qWait(320);
     QVERIFY(window.session()->timedOut());
-    QVERIFY(isVisible(window, "timeoutLabel"));
-    QVERIFY(labelText(window, "sortingTimerLabel").contains(QStringLiteral("已超时")));
+    QVERIFY(isVisible(window, "sortingTimerLabel"));
+    QCOMPARE(labelText(window, "sortingTimerLabel"), QStringLiteral("已超时"));
     saveScreenshot(&window, QStringLiteral("06-timed-out"));
 
     clickTube(window, 0);
@@ -481,8 +490,18 @@ void UiWalkthroughTest::levelThreeDoubleChallengePaysTips() {
     QCOMPARE(window.session()->orderChallengeStatus(), OrderChallengeStatus::Met);
     QCOMPARE(labelText(window, "preferenceStatusLabel"),
              QStringLiteral("已达成 · 小费 +¥10"));
-    QCOMPARE(labelText(window, "completionSummary"),
-             QStringLiteral("红色 → 绿色 → 黄色 → 蓝色"));
+    QCOMPARE(labelText(window, "sortingTimerLabel"),
+             labelText(window, "preferenceStatusLabel"));
+    auto* chips = window.findChild<QWidget*>(QStringLiteral("completionChips"));
+    QVERIFY(chips && chips->isVisible());
+    const QStringList names = {QStringLiteral("红色"), QStringLiteral("绿色"),
+                               QStringLiteral("黄色"), QStringLiteral("蓝色")};
+    for (int index = 0; index < names.size(); ++index) {
+        const QLayoutItem* item = chips->layout()->itemAt(index * 2);
+        QVERIFY(item && item->widget());
+        QCOMPARE(item->widget()->accessibleName(),
+                 QStringLiteral("%1烟花，第%2发").arg(names[index]).arg(index + 1));
+    }
     saveScreenshot(&window, QStringLiteral("07-double-challenge-met"));
 
     clickButton(window, "deliverButton");
@@ -507,12 +526,22 @@ void UiWalkthroughTest::perTubeShapesAreUsedByTheShow() {
     window.resize(1180, 820);
     window.show();
     QTest::qWait(150);
+    auto* board = window.sortingPage()->board();
+    const QRect initialBoard = board->geometry();
+    const QPoint initialTube = board->tubeCenter(0);
 
     clickTube(window, 1);
     clickTube(window, 0);
     QTest::qWait(700);
     auto* combo0 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
     QVERIFY(combo0 != nullptr);
+    QVERIFY(combo0->isVisible());
+    QCOMPARE(combo0->parentWidget(), board);
+    QCOMPARE(combo0->geometry(), board->shapeSelectorRect(0));
+    QCOMPARE(combo0->currentText(), QStringLiteral("随装备"));
+    QCOMPARE(combo0->findText(QStringLiteral("圆形")), 1);
+    QCOMPARE(board->geometry(), initialBoard);
+    QCOMPARE(board->tubeCenter(0), initialTube);
     QVERIFY(combo0->findData(static_cast<int>(FireworkShape::Text)) >= 0);
     combo0->setCurrentIndex(combo0->findData(static_cast<int>(FireworkShape::Star)));
     QTest::qWait(60);
@@ -522,8 +551,15 @@ void UiWalkthroughTest::perTubeShapesAreUsedByTheShow() {
     QTest::qWait(700);
     auto* combo1 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
     QVERIFY(combo1 != nullptr);
+    QCOMPARE(board->geometry(), initialBoard);
     combo1->setCurrentIndex(combo1->findData(static_cast<int>(FireworkShape::Text)));
     QTest::qWait(60);
+    window.resize(1080, 740);
+    QTest::qWait(100);
+    QVERIFY(board->parentWidget()->rect().contains(board->geometry()));
+    QCOMPARE(combo1->geometry(), board->shapeSelectorRect(1));
+    QVERIFY(board->rect().contains(combo1->geometry()));
+    saveScreenshot(&window, QStringLiteral("27-shape-selectors"));
 
     QCOMPARE(window.session()->tubeShape(0), FireworkShape::Star);
     QCOMPARE(window.session()->tubeShape(1), FireworkShape::Text);
@@ -677,6 +713,9 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
 
     clickButton(window, "sortingShopButton");
     QCOMPARE(window.currentPageName(), QStringLiteral("shopPage"));
+    QWidget* shopScroll = findWidget(window, "shopScroll");
+    QVERIFY(shopScroll != nullptr);
+    const QRect shopGrid = shopScroll->geometry();
     window.saveStore()->setWriteFailureForTesting(true);
     clickButton(window, "buyWoodButton");
     QTest::qWait(120);
@@ -684,6 +723,7 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
     QVERIFY(!ownsItem(window.progress(), kWoodItemId));
     QVERIFY(labelText(window, "shopMessage").contains(QStringLiteral("购买未保存")));
     QVERIFY(findButton(window, "shopRetryButton")->isVisible());
+    QCOMPARE(shopScroll->geometry(), shopGrid);
 
     clickButton(window, "buyWoodButton");  // retries the same candidate
     QTest::qWait(100);
@@ -695,7 +735,9 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
     QCOMPARE(window.progress().balance, 85);
     QVERIFY(ownsItem(window.progress(), kWoodItemId));
     QVERIFY(isEquipped(window.progress(), kWoodItemId));
-    QVERIFY(labelText(window, "shopMessage").contains(QStringLiteral("已购买")));
+    QVERIFY(!isVisible(window, "shopMessage"));
+    QCOMPARE(labelText(window, "woodStatusLabel"), QStringLiteral("已装备"));
+    QCOMPARE(shopScroll->geometry(), shopGrid);
     QVERIFY(window.sortingPage()->board()->woodOwned());
 
     const SaveLoadResult loaded = SaveStore(path).load();
@@ -722,14 +764,14 @@ void UiWalkthroughTest::shopEconomyLampAndPersistence() {
         clickButton(window, "settlementShopButton");
         QCOMPARE(window.currentPageName(), QStringLiteral("shopPage"));
         QCOMPARE(labelText(window, "shopBalanceLabel"), QStringLiteral("¥30"));
-        QCOMPARE(labelText(window, "lampStatusLabel"), QStringLiteral("可购买"));
+        QVERIFY(findButton(window, "buyLampButton")->isVisible());
         saveScreenshot(&window, QStringLiteral("11-shop-six-cards"));
 
         clickButton(window, "buyLampButton");
         QTest::qWait(150);
         QCOMPARE(window.progress().balance, 0);
         QVERIFY(isEquipped(window.progress(), kLampItemId));
-        QCOMPARE(labelText(window, "lampStatusLabel"), QStringLiteral("已拥有 · 已装备"));
+        QCOMPARE(labelText(window, "lampStatusLabel"), QStringLiteral("已装备"));
         QVERIFY(labelText(window, "starStatusLabel").contains(QStringLiteral("余额不足")));
         QVERIFY(!findButton(window, "buyLampButton")->isEnabled());
         saveScreenshot(&window, QStringLiteral("12-shop-lamp-bought"));
@@ -742,7 +784,7 @@ void UiWalkthroughTest::shopEconomyLampAndPersistence() {
         clickButton(window, "toggleLampButton");
         QTest::qWait(100);
         QVERIFY(!isEquipped(window.progress(), kLampItemId));
-        QCOMPARE(labelText(window, "lampStatusLabel"), QStringLiteral("已拥有 · 已卸下"));
+        QCOMPARE(labelText(window, "lampStatusLabel"), QStringLiteral("已卸下"));
         clickButton(window, "toggleLampButton");
         QTest::qWait(100);
         QVERIFY(isEquipped(window.progress(), kLampItemId));

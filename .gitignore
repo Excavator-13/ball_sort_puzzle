@@ -61,6 +61,7 @@ __pycache__/
 *.bak
 
 # ---------- 本地数据库 ----------
+fireworks-save/
 *.sqlite
 *.sqlite3
 *.db

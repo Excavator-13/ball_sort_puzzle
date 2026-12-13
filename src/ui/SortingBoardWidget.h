@@ -35,14 +35,17 @@ public:
     void clearAnimations();
 
     QPoint tubeCenter(int index) const;
+    QRect shapeSelectorRect(int index) const;
     int tubeAt(const QPoint& position) const;
     QSize sizeHint() const override;
 
 signals:
     void tubeClicked(int index);
+    void fireworkAnchorsChanged();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;

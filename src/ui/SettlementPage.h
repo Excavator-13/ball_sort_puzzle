@@ -5,7 +5,6 @@
 
 #include <QWidget>
 
-#include <vector>
 #include "ui/CoreAliases.h"
 
 class QLabel;
@@ -24,7 +23,7 @@ public:
 
     void showResult(const DeliveryResult& result, int newBalance,
                     const ShowArrangement& arrangement,
-                    const std::vector<Color>& order, const QString& orderLabel,
+                    const QString& orderLabel,
                     const QString& nextLabel);
     /// Replays the stored arrangement; never changes money.
     void replay();
@@ -42,26 +41,21 @@ protected:
 
 private:
     void buildUi();
-    void rebuildOrderChips(const std::vector<Color>& order,
-                           const ShowArrangement& arrangement);
+    void rebuildOrderChips();
     void onBurstStarted(int index, Color color);
 
-    QLabel* subtitle_ = nullptr;
     QLabel* orderLabel_ = nullptr;
     QLabel* baseLabel_ = nullptr;
     QLabel* timingLabel_ = nullptr;
     QLabel* orderTipLabel_ = nullptr;
     QLabel* balanceLabel_ = nullptr;
     QLabel* burstLabel_ = nullptr;
-    QLabel* lookLabel_ = nullptr;
     QWidget* chipContainer_ = nullptr;
     QHBoxLayout* chipLayout_ = nullptr;
-    QLabel* completionSummary_ = nullptr;
     QPushButton* nextButton_ = nullptr;
     QPushButton* replayButton_ = nullptr;
     FireworksWidget* fireworks_ = nullptr;
     ShowArrangement arrangement_;
-    std::vector<Color> order_;
 };
 
 }  // namespace ui

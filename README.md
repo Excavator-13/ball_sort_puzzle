@@ -34,7 +34,9 @@ open build/fireworks_shop.app
 # ./build/fireworks_shop.app/Contents/MacOS/fireworks_shop
 ```
 
-启动后直接进入工作台：新档显示第一关和 `¥0` 余额；旧档恢复最高已开放关卡。订单台改作「历史订单」入口。
+启动后直接进入工作台。新档显示第一关和 `¥0` 余额，有存档时优先续玩，否则进入最高已开放关卡。订单台改作「历史订单」入口。
+
+存档放在 `fireworks_shop.app` 旁边的 `fireworks-save/` 目录，按上面的命令构建时路径为 `build/fireworks-save/progress.json`。在同一个 `build/` 里重新编译会保留进度，删除整个 `build/` 后重建会从新档开始。
 
 ## 运行测试
 
@@ -66,7 +68,7 @@ FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
 2. 分拣时点击一根非空、未完成成品的管，选中其顶球；空管或有空位且顶球同色的管会高亮。再次点击已选管可取消选择。
 3. 点击高亮的落点完成一次移动。点击非法落点（满管、顶部异色）不会改变盘面和历史。
 4. 一根管装满 4 颗同色球时，会就地变成对应颜色的烟花；该管退出普通移球，只有撤销 / 重开可以还原。
-5. 每做成一件成品，工作台底部的「逐筒编排」会出现一行；可以为它选择默认形状（装备星形时为星形，否则圆形）、圆形或已购的星形 / 文字。直接不选也能交货。
+5. 每做成一件成品，烟花上方会出现形状选择器。可保留「随装备」，也可单独选圆形或已购的星形 / 文字。装备星形时，随装备的烟花显示为星形。其他情况下显示为圆形。
 6. 所有球都做成烟花后可点击「交货」。结算页按完成顺序、原色、逐筒形状燃放，展示基础报酬、限时小费、顺序小费与新余额。
 7. 结算页提供「接下一单 / 重玩本关」「去外观商店」「重看这场烟花」「历史订单」。重看只重播编排，不再发钱；第三关结束后只有「重玩本关」，不会出现第四关。
 8. 「撤销」恢复最后一次有效移动前的盘面与完成顺序，并只移除被撤销成品的逐筒配置；「重开」恢复同一订单初始盘面、清空移动历史、用时和逐筒配置，并解锁挑战勾选。
@@ -102,19 +104,13 @@ FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
 
 ### 0. 准备新档
 
-```bash
-SAVE_DIR="$HOME/Library/Application Support/FireworksShop/FireworksShopDemo"
-rm -f "$SAVE_DIR/progress.json" "$SAVE_DIR/progress.v1.backup.json"
-open build/fireworks_shop.app
-```
-
-工作台应显示第一关、余额 `¥0`，挑战可勾选但尚未锁定。存档路径由 Qt `QStandardPaths::AppDataLocation` 决定，组织名 / 应用名在 `src/app/main.cpp` 中设置。
+已有进度时，先退出应用并将 `build/fireworks-save/` 移到别处，再运行 `open build/fireworks_shop.app`。工作台应显示第一关、余额 `¥0`，挑战可勾选但尚未锁定。
 
 ### 1. 第一关：两发烟花与第一笔收入
 
-1. 勾选「限时挑战 · 小费 +10」，记下本关限时 30 秒。
+1. 勾选「限时 30 秒 · +¥10」。
 2. 选中 B 管（`BBB R`），点击 A 管，红色烟花完成；再选中 C 管，点击 B 管，蓝色烟花完成。
-3. 在底部「逐筒编排」把第 1 发改成星形、第 2 发改成文字（如果已购买），或直接保留默认。
+3. 可在成品上方选圆形或已购形状，也可直接交货。
 4. 「交货 · 获得 ¥40」→ 结算页按「红色 → 蓝色」燃放，新余额 `¥40`。
 5. 去外观商店：灯牌 / 星形各 `¥30`，木纹 / 筒纸各 `¥15`，湖畔 / 文字各 `¥45`。买下其中一件后，界面会即时显示扣款与装备状态。
 
@@ -140,7 +136,7 @@ AD  CD  AC  BA  BA  BD  BD
 AE AF BA BE BA BF DB DF CD CE CF CD BE
 ```
 
-四发成品依次在 A（红）、F（绿）、D（黄）、E（蓝）完成。交货前在「逐筒编排」里选择，例如：
+四发成品依次在 A（红）、F（绿）、D（黄）、E（蓝）完成。交货前用各成品上方的选择器编排，例如：
 
 - 第 1 发红：星形
 - 第 2 发绿：圆形
@@ -174,11 +170,11 @@ AE AF BA BE BA BF DE DF CD CE CF CD
 
 ### 7. 旧档迁移与备份
 
-若存在 v1 存档（只有 `version` / `balance` / `maxUnlockedLevel` / `ownedItems`），启动后会进入最高已开放关，已购灯牌与星形默认启用。第一次触发保存时：
+若构建目录的 `fireworks-save/progress.json` 是 v1 存档（只有 `version` / `balance` / `maxUnlockedLevel` / `ownedItems`），启动后会进入最高已开放关，已购灯牌与星形默认启用。第一次触发保存时：
 
 - 旧文件被复制为同目录下的 `progress.v1.backup.json`；
 - 新文件写入 v2；
-- 需要回退旧程序时，先退出应用，再把备份覆盖回 `progress.json`。回退只保留升级前的余额与关卡，升级后的消费和新进度会丢失。
+- 需要回退旧程序时，先退出应用，再将备份恢复到旧程序使用的存档路径。回退只保留升级前的进度。
 
 ## 规则与固定内容
 
@@ -213,7 +209,7 @@ AE AF BA BE BA BF DE DF CD CE CF CD
 CMakeLists.txt
 src/
   core/          # 不依赖 Qt：Color / Board / Challenge / Levels / Progress
-  persistence/   # SaveStore：v2 JSON、QStandardPaths、QSaveFile 原子提交、v1 备份
+  persistence/   # SaveStore：构建目录内的 v2 JSON、QSaveFile 原子提交、v1 备份
   ui/            # Theme、订单历史、工作台、逐筒编排、商城、结算、主窗口
   app/main.cpp   # 应用入口
 tests/
@@ -237,9 +233,7 @@ openspec/changes/complete-fireworks-workbench/   # 本次变更的提案、设�
 
 **CMake 找不到 Qt**：确认 `brew --prefix qt` 正常，并显式传入 `-DCMAKE_PREFIX_PATH`。
 
-**想从头演示**：删除上面的 `progress.json`（以及 `progress.v1.backup.json`），重新启动即回到新档。
-
-**想恢复 v1**：退出应用，把 `progress.v1.backup.json` 覆盖为 `progress.json` 再启动旧程序；升级后产生的新余额、外观和进度会丢失。
+**想从头演示**：退出应用后移走 `build/fireworks-save/`，或删除整个 `build/` 后重新构建。
 
 **无图形环境运行测试**：`ctest` 已为 UI 测试设置 `QT_QPA_PLATFORM=offscreen`。真实窗口重放使用 `QT_QPA_PLATFORM=cocoa`。
 

@@ -6,6 +6,7 @@
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QPainterPath>
 #include <QRadialGradient>
 
@@ -32,13 +33,22 @@ QPainterPath triangleMarker(const QPointF& center, qreal size) {
     return path;
 }
 
-void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& color,
-                        bool redGold) {
+QRectF fireworkBody(const QRectF& tube) {
     const qreal width = tube.width() * 0.56;
     const qreal bodyHeight = std::min(tube.height() * 0.40, width * 2.35);
     const qreal stickLength = tube.height() * 0.20;
-    const QRectF body(tube.center().x() - width / 2.0,
-                      tube.bottom() - stickLength - bodyHeight, width, bodyHeight);
+    return QRectF(tube.center().x() - width / 2.0,
+                  tube.bottom() - stickLength - bodyHeight, width, bodyHeight);
+}
+
+qreal fireworkTipY(const QRectF& body) {
+    return body.top() - body.width() * 0.58;
+}
+
+void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& color,
+                        bool redGold) {
+    const QRectF body = fireworkBody(tube);
+    const qreal width = body.width();
 
     painter.setPen(QPen(QColor(0xC7, 0x99, 0x66), width * 0.07, Qt::SolidLine,
                        Qt::RoundCap));
@@ -86,7 +96,7 @@ void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& col
 
     QPainterPath cap;
     cap.moveTo(body.left() - width * 0.10, body.top());
-    cap.lineTo(body.center().x(), body.top() - width * 0.58);
+    cap.lineTo(body.center().x(), fireworkTipY(body));
     cap.lineTo(body.right() + width * 0.10, body.top());
     cap.closeSubpath();
     painter.setBrush(redGold ? QColor(0xF2, 0xC1, 0x62) : color.lighter(145));
@@ -132,7 +142,7 @@ void paintWoodPanel(QPainter& painter, const QRectF& rect) {
 }  // namespace
 
 SortingBoardWidget::SortingBoardWidget(QWidget* parent) : QWidget(parent) {
-    setMinimumSize(680, 500);
+    setMinimumSize(600, 500);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setCursor(Qt::PointingHandCursor);
     setAccessibleName(QStringLiteral("彩球分拣盘面"));
@@ -176,6 +186,7 @@ void SortingBoardWidget::setLampOwned(bool owned) {
     }
     lamp_ = owned;
     update();
+    emit fireworkAnchorsChanged();
 }
 
 void SortingBoardWidget::setWoodOwned(bool owned) {
@@ -241,6 +252,7 @@ void SortingBoardWidget::finishMoveAnimation() {
         }
     }
     update();
+    emit fireworkAnchorsChanged();
 }
 
 SortingBoardWidget::Layout SortingBoardWidget::computeLayout() const {
@@ -298,6 +310,25 @@ QPoint SortingBoardWidget::tubeCenter(int index) const {
         return QPoint();
     }
     return layout.tubes[static_cast<std::size_t>(index)].center().toPoint();
+}
+
+QRect SortingBoardWidget::shapeSelectorRect(int index) const {
+    if (!visuallyComplete(index)) {
+        return {};
+    }
+
+    const Layout layout = computeLayout();
+    const QRectF& tube = layout.tubes[static_cast<std::size_t>(index)];
+    const QRectF body = fireworkBody(tube);
+    const int width = std::min(110, qRound(tube.width()));
+    constexpr int height = 26;
+    return QRect(qRound(tube.center().x() - width / 2.0),
+                 qRound(fireworkTipY(body)) - height - 8, width, height);
+}
+
+void SortingBoardWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    emit fireworkAnchorsChanged();
 }
 
 int SortingBoardWidget::tubeAt(const QPoint& position) const {
@@ -493,14 +524,7 @@ void SortingBoardWidget::paintEvent(QPaintEvent*) {
 
     if (lamp_) {
         paintLampSign(painter, computeLayout().lampRect, false);
-    } else {
-        painter.setFont(bodyFont(10, QFont::DemiBold));
-        painter.setPen(QColor(0xE8, 0xC6, 0xA6, 70));
-        painter.drawText(QRectF(26, 16, width() - 52, 18),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("WORKBENCH  ·  SORT & PACK"));
-        painter.setPen(QPen(QColor(0xE8, 0xC6, 0xA6, 30), 1.0));
-        painter.drawLine(QPointF(26, 38), QPointF(std::min(width() - 26.0, 220.0), 38));
+
     }
 
     if (session_ == nullptr) {

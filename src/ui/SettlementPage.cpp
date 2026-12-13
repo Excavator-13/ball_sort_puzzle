@@ -80,18 +80,10 @@ void SettlementPage::buildUi() {
     root->setContentsMargins(30, 22, 30, 24);
     root->setSpacing(12);
 
-    auto* header = new QVBoxLayout();
-    header->setSpacing(3);
-    auto* eyebrow = makeLabel(QStringLiteral("ORDER DELIVERED  ·  SHOW TIME"), "caption");
-    eyebrow->setStyleSheet(QStringLiteral("color:#d99a55; letter-spacing:2px;"));
-    header->addWidget(eyebrow);
-    auto* title = makeLabel(QStringLiteral("交货成功，烟花升空"), "settlementTitle");
+    auto* title = makeLabel(QStringLiteral("烟花秀"), "settlementTitle");
     title->setStyleSheet(
         QStringLiteral("font-size:29px; font-weight:700; color:#fff5e9;"));
-    header->addWidget(title);
-    subtitle_ = makeLabel(QStringLiteral("烟花按本局编排燃放，收入已经记到账上。"), "muted");
-    header->addWidget(subtitle_);
-    root->addLayout(header);
+    root->addWidget(title);
 
     auto* body = new QHBoxLayout();
     body->setSpacing(16);
@@ -104,16 +96,10 @@ void SettlementPage::buildUi() {
     fireworks_ = new FireworksWidget();
     fireworks_->setObjectName(QStringLiteral("fireworkCanvas"));
     showLayout->addWidget(fireworks_, 1);
-    auto* burstRow = new QHBoxLayout();
-    burstLabel_ = makeLabel(QStringLiteral("准备点火"), "settlementBurstLabel");
+    burstLabel_ = makeLabel(QString(), "settlementBurstLabel");
     burstLabel_->setStyleSheet(
         QStringLiteral("color:#f3d7b2; font-size:13px; font-weight:600;"));
-    burstRow->addWidget(burstLabel_);
-    burstRow->addStretch(1);
-    lookLabel_ = makeLabel(QString(), "lookLabel");
-    lookLabel_->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:12px;"));
-    burstRow->addWidget(lookLabel_);
-    showLayout->addLayout(burstRow);
+    showLayout->addWidget(burstLabel_);
     body->addWidget(showCard, 1);
 
     auto* summary = new QFrame();
@@ -165,13 +151,7 @@ void SettlementPage::buildUi() {
     balanceRow->addWidget(balanceLabel_);
     summaryLayout->addLayout(balanceRow);
 
-    auto* orderTitleRow = new QHBoxLayout();
-    orderTitleRow->addWidget(makeLabel(QStringLiteral("燃放编排"), "sectionTitle"));
-    orderTitleRow->addStretch(1);
-    completionSummary_ = makeLabel(QStringLiteral("无成品"), "settlementOrderSummary");
-    completionSummary_->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:11px;"));
-    orderTitleRow->addWidget(completionSummary_);
-    summaryLayout->addLayout(orderTitleRow);
+    summaryLayout->addWidget(makeLabel(QStringLiteral("燃放编排"), "sectionTitle"));
 
     chipContainer_ = new QWidget();
     chipContainer_->setObjectName(QStringLiteral("settlementChips"));
@@ -220,17 +200,15 @@ void SettlementPage::buildUi() {
     connect(fireworks_, &FireworksWidget::burstStarted, this,
             &SettlementPage::onBurstStarted);
     connect(fireworks_, &FireworksWidget::sequenceFinished, this, [this]() {
-        burstLabel_->setText(QStringLiteral("演出结束 · 收入已入账"));
+        burstLabel_->setText(QStringLiteral("演出结束"));
     });
 }
 
 void SettlementPage::showResult(const DeliveryResult& result, int newBalance,
                                 const ShowArrangement& arrangement,
-                                const std::vector<Color>& order,
                                 const QString& orderLabel,
                                 const QString& nextLabel) {
     arrangement_ = arrangement;
-    order_ = order;
     fireworks_->stop();
 
     baseLabel_->setText(money(result.baseReward));
@@ -243,21 +221,7 @@ void SettlementPage::showResult(const DeliveryResult& result, int newBalance,
     balanceLabel_->setText(money(newBalance));
     orderLabel_->setText(orderLabel);
 
-    if (!result.timedChallenge && !result.orderedChallenge) {
-        lookLabel_->setText(QStringLiteral("基础报酬 · 未选挑战"));
-    } else {
-        lookLabel_->setText(
-            QStringLiteral("小费合计 +%1").arg(money(result.tip())));
-    }
-
-    completionSummary_->setText(order.empty()
-                                    ? QStringLiteral("无成品")
-                                    : QStringLiteral("%1 发").arg(order.size()));
-    rebuildOrderChips(order, arrangement);
-    burstLabel_->setText(QStringLiteral("准备点火"));
-    subtitle_->setText(
-        QStringLiteral("烟花按本局成品顺序燃放，%1 已经记到账上。")
-            .arg(money(newBalance)));
+    rebuildOrderChips();
 
     nextButton_->setText(nextLabel);
     nextButton_->setEnabled(!nextLabel.isEmpty());
@@ -270,25 +234,15 @@ void SettlementPage::replay() {
     if (arrangement_.shots.empty()) {
         return;
     }
-    burstLabel_->setText(QStringLiteral("重看演出 · 不会再次结算"));
     fireworks_->playArrangement(arrangement_, 1000);
 }
 
-void SettlementPage::rebuildOrderChips(const std::vector<Color>& order,
-                                       const ShowArrangement& arrangement) {
+void SettlementPage::rebuildOrderChips() {
     clearLayout(chipLayout_);
-    if (order.empty()) {
-        return;
-    }
-    for (std::size_t index = 0; index < order.size(); ++index) {
-        FireworkShot shot;
-        shot.color = order[index];
-        if (index < arrangement.shots.size()) {
-            shot.shape = arrangement.shots[index].shape;
-            shot.text = arrangement.shots[index].text;
-        }
-        chipLayout_->addWidget(makeOrderChip(shot, static_cast<int>(index) + 1));
-        if (index + 1 < order.size()) {
+    const auto& shots = arrangement_.shots;
+    for (std::size_t index = 0; index < shots.size(); ++index) {
+        chipLayout_->addWidget(makeOrderChip(shots[index], static_cast<int>(index) + 1));
+        if (index + 1 < shots.size()) {
             auto* arrow = makeLabel(QStringLiteral("→"));
             arrow->setStyleSheet(QStringLiteral("color:#7f6a5b;"));
             chipLayout_->addWidget(arrow);
@@ -298,9 +252,9 @@ void SettlementPage::rebuildOrderChips(const std::vector<Color>& order,
 }
 
 void SettlementPage::onBurstStarted(int index, Color color) {
-    burstLabel_->setText(QStringLiteral("第 %1 / %2 发 · %3烟花")
+    burstLabel_->setText(QStringLiteral("%1 / %2 · %3")
                              .arg(index + 1)
-                             .arg(order_.size())
+                             .arg(arrangement_.shots.size())
                              .arg(colorNameZh(color)));
 }
 

@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -40,38 +41,24 @@ QLabel* makeLabel(const QString& text, const char* objectName = nullptr) {
     return label;
 }
 
-QString sceneName(ShopScene scene) {
-    switch (scene) {
-        case ShopScene::Shop:
-            return QStringLiteral("店铺");
-        case ShopScene::Craft:
-            return QStringLiteral("制作");
-        case ShopScene::Show:
-            return QStringLiteral("表演");
-        case ShopScene::Text:
-            return QStringLiteral("文字");
-    }
-    return QString();
-}
-
 QString sceneEffect(const std::string& id) {
     if (id == kLampItemId) {
-        return QStringLiteral("生效场景：分拣盘面");
+        return QStringLiteral("分拣盘面");
     }
     if (id == kWoodItemId) {
-        return QStringLiteral("生效场景：工作台桌面");
+        return QStringLiteral("工作台桌面");
     }
     if (id == kStarItemId) {
-        return QStringLiteral("生效场景：交货燃放（默认形状）");
+        return QStringLiteral("默认绽放");
     }
     if (id == kTextItemId) {
-        return QStringLiteral("生效场景：交货燃放（逐筒选择）");
+        return QStringLiteral("逐筒编排");
     }
     if (id == kWrapperItemId) {
-        return QStringLiteral("生效场景：成品烟花包装");
+        return QStringLiteral("成品包装");
     }
     if (id == kLakeItemId) {
-        return QStringLiteral("生效场景：交货燃放场地");
+        return QStringLiteral("燃放场地");
     }
     return QString();
 }
@@ -210,7 +197,6 @@ FireworksWidget* makeBurstPreview(QWidget* parent, const char* objectName,
     preview->setObjectName(QString::fromLatin1(objectName));
     preview->setMinimumWidth(160);
     preview->setMinimumHeight(118);
-    preview->setMaximumHeight(150);
     preview->setRadiusFraction(0.36);
     ShowArrangement arrangement;
     arrangement.lakeside = lakeside;
@@ -246,17 +232,9 @@ void ShopPage::buildUi() {
     connect(back, &QPushButton::clicked, this, &ShopPage::backRequested);
     header->addWidget(back, 0, Qt::AlignVCenter);
 
-    auto* titles = new QVBoxLayout();
-    titles->setSpacing(1);
-    auto* eyebrow = makeLabel(QStringLiteral("FIREWORKS SHOP  ·  BOUTIQUE"), "caption");
-    eyebrow->setStyleSheet(QStringLiteral("color:#d99a55; letter-spacing:2px;"));
-    titles->addWidget(eyebrow);
     auto* title = makeLabel(QStringLiteral("外观商店"), "pageTitle");
     title->setObjectName(QStringLiteral("shopTitle"));
-    titles->addWidget(title);
-    titles->addWidget(makeLabel(
-        QStringLiteral("六件外观：店铺、制作、表演与文字。购买后可随时换装。"), "muted"));
-    header->addLayout(titles, 1);
+    header->addWidget(title, 1);
 
     auto* balanceBox = new QFrame();
     balanceBox->setObjectName(QStringLiteral("card"));
@@ -271,11 +249,12 @@ void ShopPage::buildUi() {
     header->addWidget(balanceBox, 0, Qt::AlignVCenter);
     root->addLayout(header);
 
-    auto* messageRow = new QHBoxLayout();
+    notice_ = new QFrame(this);
+    auto* messageRow = new QHBoxLayout(notice_);
+    messageRow->setContentsMargins(0, 0, 0, 0);
     messageRow->setSpacing(8);
     messageLabel_ = makeLabel(QString(), "shopMessage");
     messageLabel_->setWordWrap(true);
-    messageLabel_->hide();
     messageRow->addWidget(messageLabel_, 1);
     retryButton_ = new QPushButton(QStringLiteral("重试保存"));
     retryButton_->setObjectName(QStringLiteral("shopRetryButton"));
@@ -283,7 +262,7 @@ void ShopPage::buildUi() {
     retryButton_->hide();
     connect(retryButton_, &QPushButton::clicked, this, &ShopPage::retrySaveRequested);
     messageRow->addWidget(retryButton_, 0, Qt::AlignVCenter);
-    root->addLayout(messageRow);
+    notice_->hide();
 
     auto* scroll = new QScrollArea();
     scroll->setObjectName(QStringLiteral("shopScroll"));
@@ -299,8 +278,7 @@ void ShopPage::buildUi() {
     grid->setVerticalSpacing(12);
 
     auto& lamp = addCard(
-        kLampItemId, QStringLiteral("工作台灯牌"), ShopScene::Shop,
-        QStringLiteral("分拣盘面上方的霓虹灯牌，彩球和落点提示仍清晰可辨。"),
+        kLampItemId, QStringLiteral("工作台灯牌"),
         new LampPreviewWidget(), QStringLiteral("Lamp"), QString(), false);
     lamp.status->setObjectName(QStringLiteral("lampStatusLabel"));
     if (lamp.price != nullptr) {
@@ -308,35 +286,27 @@ void ShopPage::buildUi() {
     }
 
     auto& wood = addCard(
-        kWoodItemId, QStringLiteral("木纹工作台"), ShopScene::Shop,
-        QStringLiteral("把工作台换成暖色木纹桌面，落点高亮依然可见。"),
+        kWoodItemId, QStringLiteral("木纹工作台"),
         new WoodPreviewWidget(), QStringLiteral("Wood"), QString(), false);
 
     auto& star = addCard(
-        kStarItemId, QStringLiteral("星形烟花"), ShopScene::Show,
-        QStringLiteral("未单独指定形状的烟花都会用五角星绽放。"),
+        kStarItemId, QStringLiteral("星形烟花"),
         makeBurstPreview(this, "starPreviewWidget", FireworkShape::Star,
                          Color::Yellow, QString(), false),
         QStringLiteral("Star"), QStringLiteral("previewStarButton"), false);
 
-    QWidget* textPreviewHolder = nullptr;
     auto& text = addCard(
-        kTextItemId, QStringLiteral("定制文字烟花"), ShopScene::Text,
-        QStringLiteral("用 1–6 字短句的字形轮廓燃放，购买后文字固定。"),
+        kTextItemId, QStringLiteral("定制文字烟花"),
         makeBurstPreview(this, "textPreviewWidget", FireworkShape::Text,
                          Color::Red, QStringLiteral("新年"), false),
         QStringLiteral("Text"), QStringLiteral("previewTextButton"), true);
-    textPreviewHolder = text.burstPreview;
-    Q_UNUSED(textPreviewHolder);
 
     auto& wrapper = addCard(
-        kWrapperItemId, QStringLiteral("红金筒纸"), ShopScene::Craft,
-        QStringLiteral("成品换成红金包装，中间色带保留原主色，便于辨认。"),
+        kWrapperItemId, QStringLiteral("红金筒纸"),
         new WrapperPreviewWidget(), QStringLiteral("Wrapper"), QString(), false);
 
     auto& lake = addCard(
-        kLakeItemId, QStringLiteral("湖畔倒影"), ShopScene::Show,
-        QStringLiteral("演出下方出现湖面，烟花与文字以镜像倒影落在水面。"),
+        kLakeItemId, QStringLiteral("湖畔倒影"),
         makeBurstPreview(this, "lakePreviewWidget", FireworkShape::Circle,
                          Color::Green, QString(), true),
         QStringLiteral("Lake"), QString(), false);
@@ -350,16 +320,9 @@ void ShopPage::buildUi() {
 
     scroll->setWidget(content);
     root->addWidget(scroll, 1);
-
-    auto* footer = makeLabel(
-        QStringLiteral("每件外观只买一次，购买后自动装备；已购外观可随时卸下与重新装备。"),
-        "caption");
-    footer->setAlignment(Qt::AlignCenter);
-    root->addWidget(footer);
 }
 
 ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& title,
-                                       ShopScene scene, const QString& description,
                                        QWidget* preview, const QString& suffix,
                                        const QString& trialObjectName, bool textCard) {
     auto* card = new QFrame();
@@ -375,28 +338,18 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
     auto* titleLabel = makeLabel(title, "cardTitle");
     titleLabel->setStyleSheet(QStringLiteral("font-size:15px; font-weight:700;"));
     topRow->addWidget(titleLabel);
-    auto* sceneBadge = makeLabel(sceneName(scene), "sceneBadge");
+    auto* sceneBadge = makeLabel(sceneEffect(id), "sceneBadge");
     sceneBadge->setStyleSheet(
         QStringLiteral("color:#d99a55; background:#2b1d18; border:1px solid #4a3328; "
                        "border-radius:7px; padding:1px 6px; font-size:10px;"));
     topRow->addWidget(sceneBadge, 0, Qt::AlignVCenter);
     topRow->addStretch(1);
-    auto* status = makeLabel(QStringLiteral("可购买"), nullptr);
+    auto* status = makeLabel(QString());
     status->setObjectName(
         QStringLiteral("%1StatusLabel").arg(suffix.toLower()));
     status->setProperty("badge", "pending");
-    topRow->addWidget(status);
+    topRow->addWidget(status, 0, Qt::AlignVCenter);
     layout->addLayout(topRow);
-
-    auto* descriptionLabel = makeLabel(description, "muted");
-    descriptionLabel->setWordWrap(true);
-    descriptionLabel->setMinimumHeight(30);
-    descriptionLabel->setStyleSheet(QStringLiteral("font-size:11px;"));
-    layout->addWidget(descriptionLabel);
-
-    auto* effectLabel = makeLabel(sceneEffect(id), nullptr);
-    effectLabel->setStyleSheet(QStringLiteral("color:#8c7462; font-size:10px;"));
-    layout->addWidget(effectLabel);
 
     preview->setParent(card);
     layout->addWidget(preview, 1);
@@ -410,7 +363,7 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
         editRow->setSpacing(6);
         state.textEdit = new QLineEdit();
         state.textEdit->setObjectName(QStringLiteral("customTextEdit"));
-        state.textEdit->setPlaceholderText(QStringLiteral("1–6 字，例如：新年快乐"));
+        state.textEdit->setPlaceholderText(QStringLiteral("1–6 字"));
         state.textEdit->setMaxLength(24);
         state.textEdit->setMinimumHeight(28);
         editRow->addWidget(state.textEdit, 1);
@@ -424,21 +377,19 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
         connect(state.textEdit, &QLineEdit::textEdited, this,
                 [this](const QString&) { updateTextPreview(); });
 
-        textPrompt_ = new QFrame();
+        textPrompt_ = new QFrame(this);
         textPrompt_->setObjectName(QStringLiteral("textPurchasePrompt"));
         textPrompt_->setStyleSheet(
             QStringLiteral("QFrame#textPurchasePrompt { background:#2b1d18; "
                            "border:1px solid #6b4a26; border-radius:9px; }"));
-        auto* promptLayout = new QVBoxLayout(textPrompt_);
+        auto* promptLayout = new QHBoxLayout(textPrompt_);
         promptLayout->setContentsMargins(8, 6, 8, 6);
         promptLayout->setSpacing(4);
         textPromptLabel_ = makeLabel(QString(), "textPurchasePromptLabel");
         textPromptLabel_->setWordWrap(true);
         textPromptLabel_->setStyleSheet(
             QStringLiteral("color:#f7d49a; font-size:10px;"));
-        promptLayout->addWidget(textPromptLabel_);
-        auto* promptRow = new QHBoxLayout();
-        promptRow->setSpacing(6);
+        promptLayout->addWidget(textPromptLabel_, 1);
         textConfirmButton_ = new QPushButton(QStringLiteral("确认购买"));
         textConfirmButton_->setObjectName(QStringLiteral("confirmTextPurchaseButton"));
         textConfirmButton_->setProperty("accent", true);
@@ -454,16 +405,14 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
             }
             emit buyRequested(QString::fromLatin1(kTextItemId), text);
         });
-        promptRow->addWidget(textConfirmButton_);
+        promptLayout->addWidget(textConfirmButton_);
         textCancelButton_ = new QPushButton(QStringLiteral("取消"));
         textCancelButton_->setObjectName(QStringLiteral("cancelTextPurchaseButton"));
         textCancelButton_->setCursor(Qt::PointingHandCursor);
         connect(textCancelButton_, &QPushButton::clicked, this,
                 &ShopPage::resetPendingTextPurchase);
-        promptRow->addWidget(textCancelButton_);
-        promptLayout->addLayout(promptRow);
+        promptLayout->addWidget(textCancelButton_);
         textPrompt_->hide();
-        layout->addWidget(textPrompt_);
     } else if (!trialObjectName.isEmpty()) {
         auto* trialRow = new QHBoxLayout();
         trialRow->addStretch(1);
@@ -584,10 +533,15 @@ void ShopPage::onBuyClicked(const std::string& id) {
         pendingText_ = text.toStdString();
         const ShopItem* item = findShopItem(id);
         if (textPrompt_ != nullptr) {
+            if (retryButton_->isHidden()) {
+                notice_->hide();
+            }
             textPromptLabel_->setText(
                 QStringLiteral("购买「%1」文字烟花？扣款 %2，文字购买后固定。")
                     .arg(text, money(item != nullptr ? item->price : 0)));
             textPrompt_->show();
+            positionOverlay(textPrompt_);
+            textPrompt_->raise();
         }
         return;
     }
@@ -622,26 +576,20 @@ void ShopPage::refreshCard(CardState& card) {
     }
     const bool owned = ownsItem(progress_, card.id);
     const bool equipped = isEquipped(progress_, card.id);
+    const bool canAfford = progress_.balance >= item->price;
 
     card.price->setText(money(item->price));
+    card.buy->setVisible(!owned);
+    card.buy->setEnabled(!owned);
+    card.status->setVisible(owned || !canAfford);
     if (owned) {
-        card.status->setText(equipped ? QStringLiteral("已拥有 · 已装备")
-                                      : QStringLiteral("已拥有 · 已卸下"));
+        card.status->setText(equipped ? QStringLiteral("已装备") : QStringLiteral("已卸下"));
         card.status->setProperty("badge", equipped ? "success" : "locked");
-        card.buy->setText(QStringLiteral("已购买"));
-        card.buy->setEnabled(false);
-    } else if (progress_.balance >= item->price) {
-        card.status->setText(QStringLiteral("可购买"));
-        card.status->setProperty("badge", "pending");
-        card.buy->setText(QStringLiteral("购买 · %1").arg(money(item->price)));
-        card.buy->setEnabled(true);
-    } else {
+    } else if (!canAfford) {
         card.status->setText(
-            QStringLiteral("余额不足 · 还差 %1")
+            QStringLiteral("余额不足 · 差 %1")
                 .arg(money(item->price - progress_.balance)));
         card.status->setProperty("badge", "warning");
-        card.buy->setText(QStringLiteral("购买 · %1").arg(money(item->price)));
-        card.buy->setEnabled(true);
     }
     repolish(card.status);
 
@@ -665,36 +613,51 @@ void ShopPage::refreshCard(CardState& card) {
 }
 
 void ShopPage::setMessage(const QString& text, bool error) {
-    if (text.isEmpty()) {
-        messageLabel_->hide();
-        return;
-    }
+    resetPendingTextPurchase();
     messageLabel_->setProperty("error", error);
     repolish(messageLabel_);
     messageLabel_->setText(text);
-    messageLabel_->show();
+    notice_->show();
+    positionOverlay(notice_);
+    notice_->raise();
 }
 
 void ShopPage::showSaveError(const QString& error) {
+    retryButton_->show();
     setMessage(
         QStringLiteral("购买未保存：%1\n余额尚未扣除，请点击“重试保存”完成购买。")
             .arg(error),
         true);
-    retryButton_->show();
 }
 
 void ShopPage::showEquipSaveError(const QString& error) {
+    retryButton_->show();
     setMessage(
         QStringLiteral("换装未保存：%1\n请点击“重试保存”完成这次装备变化。")
             .arg(error),
         true);
-    retryButton_->show();
 }
 
 void ShopPage::clearSaveError() {
-    messageLabel_->hide();
+    notice_->hide();
     messageLabel_->clear();
     retryButton_->hide();
+}
+
+void ShopPage::positionOverlay(QFrame* panel) {
+    if (panel == nullptr || panel->isHidden()) {
+        return;
+    }
+    const int panelWidth = std::clamp(width() - 440, 300, 560);
+    const int panelHeight = std::max(panel->sizeHint().height(),
+                                     panel->layout()->totalHeightForWidth(panelWidth));
+    panel->setGeometry((width() - panelWidth) / 2, 20, panelWidth, panelHeight);
+}
+
+void ShopPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    positionOverlay(notice_);
+    positionOverlay(textPrompt_);
 }
 
 void ShopPage::playStarPreview() {

@@ -15,7 +15,6 @@ class QCheckBox;
 class QComboBox;
 class QFrame;
 class QHBoxLayout;
-class QVBoxLayout;
 class QTimer;
 
 namespace ui {
@@ -77,10 +76,10 @@ private:
     void applyChallengeSelection();
     void undo();
     void restart();
-    void updateShapeRows();
-    void rebuildShapeRows(const std::vector<int>& tubes);
-    std::vector<int> shapeOptions() const;
-    FireworkShape shapeForComboEntry(int entry) const;
+    void updateShapeSelectors();
+    void clearShapeSelectors();
+    void rebuildShapeSelectors(const std::vector<int>& tubes);
+    void positionShapeSelectors();
 
     SortingSession* session_ = nullptr;
     Loadout loadout_;
@@ -88,34 +87,23 @@ private:
     std::vector<int> configTubes_;
     std::map<int, QComboBox*> shapeCombos_;
 
-    QLabel* breadcrumb_ = nullptr;
     QLabel* title_ = nullptr;
     QLabel* orderBadge_ = nullptr;
     QLabel* balanceLabel_ = nullptr;
-    QLabel* objectiveLabel_ = nullptr;
     QLabel* rewardLabel_ = nullptr;
-    QLabel* baseRewardHint_ = nullptr;
-    QLabel* timingRewardHint_ = nullptr;
-    QLabel* tipRewardHint_ = nullptr;
 
     QCheckBox* timedCheck_ = nullptr;
     QCheckBox* orderedCheck_ = nullptr;
-    QLabel* timedLimitLabel_ = nullptr;
     QLabel* challengeLockLabel_ = nullptr;
     QLabel* timerLabel_ = nullptr;
-    QLabel* timeoutLabel_ = nullptr;
 
-    QWidget* orderPanel_ = nullptr;
+    QWidget* timedStatusRow_ = nullptr;
+    QWidget* orderStatusRow_ = nullptr;
     QLabel* orderStatus_ = nullptr;
     QLabel* orderDetail_ = nullptr;
 
-    QLabel* completionSummary_ = nullptr;
-    QWidget* chipContainer_ = nullptr;
+    QWidget* completionPanel_ = nullptr;
     QHBoxLayout* chipLayout_ = nullptr;
-
-    QWidget* shapePanel_ = nullptr;
-    QVBoxLayout* shapeLayout_ = nullptr;
-    QLabel* shapeEmptyLabel_ = nullptr;
 
     QLabel* messageLabel_ = nullptr;
     QLabel* saveErrorLabel_ = nullptr;

@@ -171,7 +171,6 @@ void MainWindow::startOrderInternal(int level, OrderType type, bool show, bool s
     pendingPurchase_.reset();
     pendingEquip_.reset();
     pendingPurchaseItem_.clear();
-    pendingEquipItem_.clear();
     desk_->hideSwitchPrompt();
     desk_->setMessage(QString());
 
@@ -288,7 +287,7 @@ void MainWindow::confirmSwitch() {
 void MainWindow::cancelSwitch() {
     pendingAccept_.reset();
     desk_->hideSwitchPrompt();
-    desk_->setMessage(QStringLiteral("已取消切换，当前订单保持不变。"), false);
+    desk_->setMessage(QStringLiteral("已取消切换"), false);
 }
 
 void MainWindow::handleDeliver() {
@@ -330,12 +329,11 @@ void MainWindow::finishDelivery() {
         return;
     }
     const int level = session_->puzzle().level;
-    const std::vector<Color> order = session_->completionOrder();
     const ShowArrangement arrangement = buildArrangement();
 
     showPage(settlement_);
     settlement_->showResult(
-        pendingDeliveryResult_, progress_.balance, arrangement, order,
+        pendingDeliveryResult_, progress_.balance, arrangement,
         QStringLiteral("第 %1 关 · %2").arg(level).arg(levelTitle(level)),
         nextOrderLabel(level));
 }
@@ -425,8 +423,7 @@ void MainWindow::handleAbandon() {
     sorting_->setSession(nullptr);
     autoSaveRun();
     showHistory();
-    desk_->setMessage(
-        QStringLiteral("已放弃本单，移球进度已清除；余额和关卡进度保持不变。"), false);
+    desk_->setMessage(QStringLiteral("已放弃本单"), false);
 }
 
 std::optional<RunSnapshot> MainWindow::currentRunSnapshot() const {
@@ -470,23 +467,6 @@ void MainWindow::applyLoadout() {
     board->setRedGoldWrapper(isEquipped(progress_, kWrapperItemId));
 }
 
-QString MainWindow::purchaseMessage(const QString& itemId) const {
-    const ShopItem* item = findShopItem(itemId.toStdString());
-    const QString name = itemId == QLatin1String(kLampItemId)
-                             ? QStringLiteral("工作台灯牌")
-                         : itemId == QLatin1String(kWoodItemId)
-                             ? QStringLiteral("木纹工作台")
-                         : itemId == QLatin1String(kStarItemId)
-                             ? QStringLiteral("星形烟花")
-                         : itemId == QLatin1String(kTextItemId)
-                             ? QStringLiteral("定制文字烟花")
-                         : itemId == QLatin1String(kWrapperItemId)
-                             ? QStringLiteral("红金筒纸")
-                             : QStringLiteral("湖畔倒影");
-    return QStringLiteral("已购买%1，扣款 %2。已自动装备，可随时卸下。")
-        .arg(name, money(item != nullptr ? item->price : 0));
-}
-
 void MainWindow::handlePurchase(const QString& itemId, const QString& customText) {
     if (pendingPurchase_) {
         if (pendingPurchaseItem_ == itemId) {
@@ -511,7 +491,7 @@ void MainWindow::handlePurchase(const QString& itemId, const QString& customText
             shop_->setMessage(QStringLiteral("这件商品已经拥有，不会重复扣款。"), false);
         } else if (evaluation.error == PurchaseError::InsufficientFunds && item) {
             shop_->setMessage(
-                QStringLiteral("余额不足，还差 %1。再完成一单就可以买下它。")
+                QStringLiteral("余额不足 · 差 %1")
                     .arg(money(item->price - progress_.balance)),
                 true);
         } else if (evaluation.error == PurchaseError::InvalidText) {
@@ -554,7 +534,6 @@ void MainWindow::attemptPurchaseSave() {
     applyLoadout();
     shop_->setProgress(progress_);
     shop_->clearSaveError();
-    shop_->setMessage(purchaseMessage(itemId), false);
 
     if (itemId == QLatin1String(kStarItemId)) {
         shop_->playStarPreview();
@@ -578,8 +557,6 @@ void MainWindow::handleEquip(const QString& itemId, bool equipped) {
         return;
     }
     pendingEquip_ = candidate;
-    pendingEquipItem_ = itemId;
-    pendingEquipValue_ = equipped;
     attemptEquipSave();
 }
 
@@ -593,21 +570,13 @@ void MainWindow::attemptEquipSave() {
         return;
     }
 
-    const QString itemId = pendingEquipItem_;
-    const bool equipped = pendingEquipValue_;
     progress_ = *pendingEquip_;
     pendingEquip_.reset();
-    pendingEquipItem_.clear();
     pendingRunSave_.reset();
 
     applyLoadout();
     shop_->setProgress(progress_);
     shop_->clearSaveError();
-    shop_->setMessage(
-        equipped ? QStringLiteral("已装备，返回工作台或交货时即可看到变化。")
-                 : QStringLiteral("已卸下，对应场景恢复原貌。"),
-        false);
-    Q_UNUSED(itemId);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

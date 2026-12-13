@@ -71,7 +71,7 @@ private slots:
     void invalidRunIsDiscardedButProgressSurvives();
     void failedSaveLeavesPreviousFileIntact();
     void retryAfterFailureSucceeds();
-    void defaultPathIsUsable();
+    void defaultPathIsBesideExecutable();
 };
 
 void PersistenceTest::missingFileStartsFresh() {
@@ -358,10 +358,10 @@ void PersistenceTest::retryAfterFailureSucceeds() {
     QCOMPARE(loaded.run->elapsedMs, 1234);
 }
 
-void PersistenceTest::defaultPathIsUsable() {
-    const QString path = SaveStore::defaultFilePath();
-    QVERIFY(!path.isEmpty());
-    QVERIFY(path.endsWith(QStringLiteral("progress.json")));
+void PersistenceTest::defaultPathIsBesideExecutable() {
+    const QDir executableDirectory(QCoreApplication::applicationDirPath());
+    QCOMPARE(SaveStore::defaultFilePath(),
+             executableDirectory.filePath(QStringLiteral("fireworks-save/progress.json")));
 }
 
 QTEST_GUILESS_MAIN(PersistenceTest)
