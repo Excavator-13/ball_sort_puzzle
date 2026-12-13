@@ -34,7 +34,20 @@ jobs:
         run: cmake --build build
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          if ctest --test-dir build --output-on-failure; then
+            exit 0
+          else
+            status=$?
+          fi
+          if [[ -f build/Testing/Temporary/LastTest.log ]]; then
+            awk '/^FAIL!|^Test Failed\.|^.+\*\*\*Exception/ {
+              sub(/\r$/, "")
+              gsub(/%/, "%25")
+              print "::error::" $0
+            }' build/Testing/Temporary/LastTest.log
+          fi
+          exit "$status"
 
       - name: Upload screenshots on failure
         if: failure()
