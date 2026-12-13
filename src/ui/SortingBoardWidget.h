@@ -25,20 +25,27 @@ public:
     SortingSession* session() const { return session_; }
     void setLampOwned(bool owned);
     bool lampOwned() const { return lamp_; }
+    void setWoodOwned(bool owned);
+    bool woodOwned() const { return wood_; }
+    void setRedGoldWrapper(bool owned);
+    bool redGoldWrapper() const { return redGold_; }
 
     void refresh();
     void animateMove(const MoveResult& result);
     void clearAnimations();
 
     QPoint tubeCenter(int index) const;
+    QRect shapeSelectorRect(int index) const;
     int tubeAt(const QPoint& position) const;
     QSize sizeHint() const override;
 
 signals:
     void tubeClicked(int index);
+    void fireworkAnchorsChanged();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
@@ -69,6 +76,8 @@ private:
 
     SortingSession* session_ = nullptr;
     bool lamp_ = false;
+    bool wood_ = false;
+    bool redGold_ = false;
 
     QVariantAnimation moveAnimation_;
     QTimer completionTimer_;

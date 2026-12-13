@@ -15,6 +15,7 @@ qt_standard_project_setup()
 
 add_library(fireworks_core STATIC
     src/core/Board.cpp
+    src/core/Challenge.cpp
     src/core/Levels.cpp
     src/core/Progress.cpp
 )
@@ -29,6 +30,7 @@ target_include_directories(fireworks_persistence PUBLIC ${CMAKE_CURRENT_SOURCE_D
 add_library(fireworks_ui STATIC
     src/ui/Theme.cpp
     src/ui/MiniBoardWidget.cpp
+    src/ui/FireworksPainter.cpp
     src/ui/FireworksWidget.cpp
     src/ui/SortingBoardWidget.cpp
     src/ui/OrderDeskPage.cpp

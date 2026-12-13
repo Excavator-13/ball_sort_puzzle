@@ -3,14 +3,17 @@
 #include "core/Board.h"
 #include "core/Progress.h"
 #include "persistence/SaveStore.h"
+#include "ui/FireworksPainter.h"
 
 #include <QMainWindow>
 
 #include <memory>
 #include <optional>
+#include <vector>
 #include "ui/CoreAliases.h"
 
 class QStackedWidget;
+class QCloseEvent;
 
 namespace ui {
 
@@ -24,10 +27,13 @@ class MainWindow : public QMainWindow {
 
 public:
     explicit MainWindow(std::unique_ptr<SaveStore> saveStore = nullptr,
+                        ChallengeClock::NowFn clock = {},
                         QWidget* parent = nullptr);
 
     const ProgressState& progress() const { return progress_; }
     SaveStore* saveStore() const { return saveStore_.get(); }
+    SortingSession* session() const { return session_.get(); }
+    bool hasUnfinishedRun() const;
 
     OrderDeskPage* deskPage() const { return desk_; }
     SortingPage* sortingPage() const { return sorting_; }
@@ -35,22 +41,43 @@ public:
     SettlementPage* settlementPage() const { return settlement_; }
 
     QString currentPageName() const;
-    void startOrder(int level, OrderType type);
-    void showOrderDesk();
+    void startOrder(int level);
+    void openWorkbench();
+    void showHistory();
     void showShop();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private:
     void buildUi();
-    void handleAccept(int level, OrderType type);
+    void loadAndStart();
+    bool restoreRun(const RunSnapshot& run);
+    void startOrderInternal(int level, bool show, bool save);
+    void handleAccept(int level);
     void handleDeliver();
+    void attemptDeliverySave();
+    void finishDelivery();
     void handleRetrySave();
     void handleAbandon();
-    void handlePurchase(const QString& itemId);
-    void attemptDeliverySave();
+    void handlePurchase(const QString& itemId, const QString& customText);
     void attemptPurchaseSave();
+    void handleEquip(const QString& itemId, bool equipped);
+    void attemptEquipSave();
+    void autoSaveRun();
+    void applyLoadout();
+    std::optional<RunSnapshot> currentRunSnapshot() const;
+    ShowArrangement buildArrangement() const;
+    QString nextOrderLabel(int level) const;
+    void handleNextOrder();
+    void confirmSwitch();
+    void cancelSwitch();
+    void showPage(QWidget* page);
 
     std::unique_ptr<SaveStore> saveStore_;
+    ChallengeClock::NowFn clock_;
     ProgressState progress_ = newProgress();
+    std::unique_ptr<SortingSession> session_;
 
     QStackedWidget* stack_ = nullptr;
     OrderDeskPage* desk_ = nullptr;
@@ -58,10 +85,15 @@ private:
     ShopPage* shop_ = nullptr;
     SettlementPage* settlement_ = nullptr;
 
+    QString shopReturnPage_;
+    bool historyFromSettlement_ = false;
+    std::optional<int> pendingAccept_;
     std::optional<ProgressState> pendingDelivery_;
     DeliveryResult pendingDeliveryResult_;
     std::optional<ProgressState> pendingPurchase_;
     QString pendingPurchaseItem_;
+    std::optional<ProgressState> pendingEquip_;
+    std::optional<SaveData> pendingRunSave_;
 };
 
 }  // namespace ui

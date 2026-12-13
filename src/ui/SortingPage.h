@@ -4,69 +4,121 @@
 
 #include <QWidget>
 
+#include <map>
 #include <memory>
+#include <vector>
 #include "ui/CoreAliases.h"
 
 class QLabel;
 class QPushButton;
-class QHBoxLayout;
+class QCheckBox;
+class QComboBox;
 class QFrame;
+class QHBoxLayout;
+class QTimer;
 
 namespace ui {
 
 class SortingBoardWidget;
 
+/// The workbench: one fixed order with challenge toggles, countdown, per-tube
+/// shape configuration and delivery.  The page only reads the SortingSession
+/// owned by MainWindow; every mutation is echoed through runChanged() so the
+/// window can auto-save.
 class SortingPage : public QWidget {
     Q_OBJECT
 
 public:
+    struct Loadout {
+        bool starOwned = false;
+        bool starEquipped = false;
+        bool textOwned = false;
+        QString customText;
+
+        FireworkShape defaultShape() const {
+            return starEquipped ? FireworkShape::Star : FireworkShape::Circle;
+        }
+    };
+
     explicit SortingPage(QWidget* parent = nullptr);
 
-    void begin(const Puzzle& puzzle, bool lampOwned, int balance);
-    SortingSession* session() const { return session_.get(); }
+    void setSession(SortingSession* session);
+    SortingSession* session() const { return session_; }
     SortingBoardWidget* board() const { return board_; }
 
     void setBalance(int balance);
+    void setLoadout(const Loadout& loadout);
+    const Loadout& loadout() const { return loadout_; }
+    void refresh();
+
     void showSaveError(const QString& error);
+    void showAutoSaveError(const QString& error);
     void clearSaveError();
+    void setMessage(const QString& text, bool error = false);
 
 signals:
     void deliverRequested();
     void abandonRequested();
     void retrySaveRequested();
+    void runChanged();
+    void historyRequested();
+    void shopRequested();
 
 private:
     void buildUi();
-    void refresh();
-    void refreshCompletionChips();
+    void refreshHeader();
+    void refreshChallenges();
+    void refreshTiming();
+    void refreshOrderPanel();
+    void refreshCompletion();
+    void refreshButtons();
     void onTubeClicked(int index);
+    void applyChallengeSelection();
     void undo();
     void restart();
-    void setMessage(const QString& text, bool error);
+    void updateShapeSelectors();
+    void clearShapeSelectors();
+    void rebuildShapeSelectors(const std::vector<int>& tubes);
+    void positionShapeSelectors();
 
-    std::unique_ptr<SortingSession> session_;
+    SortingSession* session_ = nullptr;
+    Loadout loadout_;
     int balance_ = 0;
+    std::vector<int> configTubes_;
+    std::map<int, QComboBox*> shapeCombos_;
 
-    QLabel* breadcrumb_ = nullptr;
     QLabel* title_ = nullptr;
-    QLabel* orderBadge_ = nullptr;
     QLabel* balanceLabel_ = nullptr;
-    QLabel* objectiveLabel_ = nullptr;
     QLabel* rewardLabel_ = nullptr;
-    QLabel* baseRewardHint_ = nullptr;
-    QLabel* tipRewardHint_ = nullptr;
-    QWidget* preferencePanel_ = nullptr;
-    QLabel* preferenceStatus_ = nullptr;
-    QLabel* preferenceDetail_ = nullptr;
-    QLabel* completionSummary_ = nullptr;
-    QWidget* chipContainer_ = nullptr;
+
+    QCheckBox* timedCheck_ = nullptr;
+    QCheckBox* orderedCheck_ = nullptr;
+    QLabel* challengeLockLabel_ = nullptr;
+    QLabel* timerLabel_ = nullptr;
+
+    QWidget* timedStatusRow_ = nullptr;
+    QWidget* orderStatusRow_ = nullptr;
+    QLabel* orderStatus_ = nullptr;
+    QLabel* orderDetail_ = nullptr;
+
+    QWidget* completionPanel_ = nullptr;
     QHBoxLayout* chipLayout_ = nullptr;
+
     QLabel* messageLabel_ = nullptr;
+    QLabel* saveErrorLabel_ = nullptr;
     QPushButton* retryButton_ = nullptr;
+    QPushButton* historyButton_ = nullptr;
+    QPushButton* shopButton_ = nullptr;
     QPushButton* undoButton_ = nullptr;
     QPushButton* restartButton_ = nullptr;
     QPushButton* abandonButton_ = nullptr;
     QPushButton* deliverButton_ = nullptr;
+
+    QWidget* abandonPrompt_ = nullptr;
+    QPushButton* abandonConfirmButton_ = nullptr;
+    QPushButton* abandonCancelButton_ = nullptr;
+
+    QTimer* timerRefresh_ = nullptr;
     SortingBoardWidget* board_ = nullptr;
 };
 

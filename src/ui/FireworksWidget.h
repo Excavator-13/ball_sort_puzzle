@@ -1,41 +1,53 @@
 #pragma once
 
-#include "core/Color.h"
+#include "core/Board.h"
+#include "ui/FireworksPainter.h"
 
 #include <QElapsedTimer>
 #include <QTimer>
-#include <QVector>
 #include <QWidget>
 
-#include <random>
 #include <vector>
-#include "ui/CoreAliases.h"
 
 namespace ui {
 
-/// Canvas that fires one coloured burst after another.  The same component is
-/// used for the shop's star preview and for the delivery show.
+/// Canvas that fires a planned show one burst after another.  Used by the
+/// settlement screen, the shop's static previews and the free trials.
 class FireworksWidget : public QWidget {
     Q_OBJECT
 
 public:
+    static constexpr int kShotRiseMs = 190;
+    static constexpr int kShotDurationMs = 1450;
+
     explicit FireworksWidget(QWidget* parent = nullptr);
 
-    /// Plays one burst per colour, in the given order.  intervalMs is the gap
-    /// between the starts of consecutive bursts.
-    void playSequence(const std::vector<Color>& colors, bool starShape,
+    void playArrangement(const ShowArrangement& arrangement, int intervalMs = 1050);
+    void playSequence(const std::vector<fireworks::Color>& colors, bool starShape,
                       int intervalMs = 1050);
-    /// Repeats a single burst (shop trial).
-    void playSingle(Color color, bool starShape);
+    void playSingle(fireworks::Color color, fireworks::FireworkShape shape,
+                    const QString& text = QString(), bool lakeside = false);
+    /// Paints the arrangement at its full expansion; no timer runs.
+    void showStatic(const ShowArrangement& arrangement);
+    void stopPlayback();
     void stop();
 
     bool isPlaying() const { return playing_; }
-    bool starShape() const { return starShape_; }
+    bool isStatic() const { return static_; }
     int currentIndex() const { return currentIndex_; }
-    int burstCount() const { return static_cast<int>(sequence_.size()); }
+    int burstCount() const { return static_cast<int>(arrangement_.shots.size()); }
+    const ShowArrangement& arrangement() const { return arrangement_; }
+    bool lakeside() const { return arrangement_.lakeside; }
+    /// Static shop previews use a larger fraction so the shape reads well in a
+    /// short card.  The settlement keeps the default 0.24.
+    void setRadiusFraction(qreal fraction);
+
+    /// Pixel geometry of one planned shot for the current canvas.  Exposed so
+    /// the UI test can verify the safe-area bounds.
+    BurstGeometry geometryAt(int index) const;
 
 signals:
-    void burstStarted(int index, Color color);
+    void burstStarted(int index, fireworks::Color color);
     void sequenceFinished();
 
 protected:
@@ -43,31 +55,27 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
-    struct Spark {
-        qreal angle = 0.0;
-        qreal speed = 1.0;
-        qreal size = 1.0;
-        qreal twinkle = 0.0;
+    struct Cache {
+        bool built = false;
+        QSizeF canvas;
+        BurstTargets targets;
     };
 
     void tick();
-    void startBurst(int index);
-    QPointF burstCenter(int index) const;
-    void paintSpark(QPainter& painter, const QPointF& center, qreal radius,
-                    const QColor& color, qreal alpha, qreal size) const;
+    void clearCaches();
+    const BurstTargets& targetsFor(int index, const BurstGeometry& geometry);
 
-    std::vector<Color> sequence_;
-    QVector<Spark> sparks_;
-    QVector<QPointF> skyStars_;
+    ShowArrangement arrangement_;
     QTimer timer_;
-    QElapsedTimer burstClock_;
-    std::mt19937 rng_{20261208u};
+    QElapsedTimer clock_;
+    std::vector<Cache> caches_;
 
     bool playing_ = false;
-    bool starShape_ = false;
-    bool looping_ = false;
-    int currentIndex_ = -1;
+    bool static_ = false;
     int intervalMs_ = 1050;
+    int currentIndex_ = -1;
+    int nextBurst_ = 0;
+    qreal radiusFraction_ = 0.24;
 };
 
 }  // namespace ui

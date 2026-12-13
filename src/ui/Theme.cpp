@@ -96,23 +96,30 @@ QString levelTitle(int level) {
     return QStringLiteral("烟花铺");
 }
 
-QString levelSubtitle(int level) {
-    switch (level) {
-        case 1:
-            return QStringLiteral("先把红色彩球凑成一管，试做第一支烟花。");
-        case 2:
-            return QStringLiteral("借助空管周转，把三种颜色依次做成烟花。");
-        case 3:
-            return QStringLiteral("同一盘面两种订单：普通单稳妥，偏好单可拿小费。");
-        default:
-            break;
+QString shapeName(FireworkShape shape) {
+    switch (shape) {
+        case FireworkShape::Default:
+            return QStringLiteral("默认");
+        case FireworkShape::Circle:
+            return QStringLiteral("圆形");
+        case FireworkShape::Star:
+            return QStringLiteral("星形");
+        case FireworkShape::Text:
+            return QStringLiteral("文字");
     }
-    return QString();
+    return QStringLiteral("圆形");
 }
 
-QString orderTypeName(OrderType type) {
-    return type == OrderType::Preference ? QStringLiteral("偏好单")
-                                         : QStringLiteral("普通单");
+QString challengeTimingName(int elapsedSeconds, int limitSeconds) {
+    if (limitSeconds <= 0) {
+        return QStringLiteral("未选限时");
+    }
+    if (elapsedSeconds > limitSeconds) {
+        return QStringLiteral("已超时");
+    }
+    return QStringLiteral("用时 %1 / %2 秒")
+        .arg(elapsedSeconds)
+        .arg(limitSeconds);
 }
 
 // 字体族按平台惯例排列：macOS 苹方 → Windows 雅黑 → 其它常见中文无衬线。
@@ -236,6 +243,14 @@ QString applicationStyleSheet() {
             background-color: #3a1c18;
             border: 1px solid #7a352c;
         }
+        QLabel#sortingSaveError, QLabel#deskSaveError {
+            color: #ffd9d3;
+            background-color: #3a1c18;
+            border: 1px solid #7a352c;
+            border-radius: 10px;
+            padding: 8px 12px;
+            font-size: 12px;
+        }
         QLabel[state="met"] {
             color: #9be7b2;
             background-color: #17301f;
@@ -304,6 +319,66 @@ QString applicationStyleSheet() {
             background-color: #38251e;
             border-color: #6c4b39;
         }
+        QLineEdit {
+            background-color: #241813;
+            border: 1px solid #4a3328;
+            border-radius: 8px;
+            padding: 4px 8px;
+            color: #f6e9dc;
+            selection-background-color: #f3b35b;
+            selection-color: #2b1708;
+        }
+        QLineEdit:focus {
+            border-color: #c98b4a;
+        }
+        QLineEdit:disabled {
+            background-color: #1b120f;
+            color: #b9a08d;
+            border-color: #33231d;
+        }
+        QCheckBox {
+            color: #ead8c8;
+            spacing: 8px;
+        }
+        QCheckBox::indicator {
+            width: 15px;
+            height: 15px;
+            border-radius: 4px;
+            border: 1px solid #6c4b39;
+            background-color: #241813;
+        }
+        QCheckBox::indicator:hover {
+            border-color: #a4643d;
+        }
+        QCheckBox::indicator:checked {
+            background-color: #f3b35b;
+            border-color: #ffd08a;
+        }
+        QCheckBox::indicator:disabled {
+            border-color: #3c2a22;
+            background-color: #1b120f;
+        }
+        QCheckBox::indicator:checked:disabled {
+            background-color: #6b4a26;
+            border-color: #8d6636;
+        }
+        QComboBox {
+            background-color: #241813;
+            border: 1px solid #4a3328;
+            border-radius: 7px;
+            padding: 2px 8px;
+            color: #f1e2d3;
+        }
+        QComboBox:hover {
+            border-color: #6c4b39;
+        }
+        QComboBox QAbstractItemView {
+            background-color: #241813;
+            color: #f1e2d3;
+            border: 1px solid #4a3328;
+            selection-background-color: #f3b35b;
+            selection-color: #2b1708;
+        }
         QPushButton:pressed {
             background-color: #241813;
         }
@@ -354,6 +429,19 @@ QString applicationStyleSheet() {
         QScrollArea, QScrollArea > QWidget > QWidget {
             background: transparent;
             border: none;
+        }
+        QScrollBar:vertical {
+            background: transparent;
+            width: 8px;
+            margin: 0;
+        }
+        QScrollBar::handle:vertical {
+            background: #4a3328;
+            border-radius: 4px;
+            min-height: 24px;
+        }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+            height: 0;
         }
         QToolTip {
             background-color: #2b1d18;
