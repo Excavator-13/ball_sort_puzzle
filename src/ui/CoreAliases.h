@@ -60,6 +60,5 @@ using fireworks::TubeShapeRecord;
 using fireworks::unequipItem;
 using fireworks::validateCustomText;
 using fireworks::applyDelivery;
-using fireworks::defaultChallenges;
 
 }  // namespace ui

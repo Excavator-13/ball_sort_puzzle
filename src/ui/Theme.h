@@ -21,7 +21,6 @@ QString colorHex(Color color);
 
 QString money(int amount);
 QString levelTitle(int level);
-QString orderTypeName(OrderType type);
 QString shapeName(FireworkShape shape);
 QString challengeTimingName(int elapsedSeconds, int limitSeconds);
 

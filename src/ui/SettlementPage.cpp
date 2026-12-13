@@ -259,7 +259,8 @@ void SettlementPage::onBurstStarted(int index, Color color) {
 }
 
 void SettlementPage::hideEvent(QHideEvent* event) {
-    fireworks_->stop();
+    fireworks_->stopPlayback();
+    burstLabel_->setText(QStringLiteral("等待重看"));
     QWidget::hideEvent(event);
 }
 

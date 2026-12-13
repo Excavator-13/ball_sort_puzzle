@@ -95,11 +95,6 @@ QString levelTitle(int level) {
     return QStringLiteral("烟花铺");
 }
 
-QString orderTypeName(OrderType type) {
-    return type == OrderType::Preference ? QStringLiteral("偏好单")
-                                         : QStringLiteral("普通单");
-}
-
 QString shapeName(FireworkShape shape) {
     switch (shape) {
         case FireworkShape::Default:

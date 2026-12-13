@@ -29,6 +29,7 @@ public:
                     const QString& text = QString(), bool lakeside = false);
     /// Paints the arrangement at its full expansion; no timer runs.
     void showStatic(const ShowArrangement& arrangement);
+    void stopPlayback();
     void stop();
 
     bool isPlaying() const { return playing_; }
@@ -71,8 +72,6 @@ private:
 
     bool playing_ = false;
     bool static_ = false;
-    bool finished_ = false;
-    bool looping_ = false;
     int intervalMs_ = 1050;
     int currentIndex_ = -1;
     int nextBurst_ = 0;

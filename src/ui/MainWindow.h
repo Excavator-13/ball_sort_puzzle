@@ -41,7 +41,7 @@ public:
     SettlementPage* settlementPage() const { return settlement_; }
 
     QString currentPageName() const;
-    void startOrder(int level, OrderType type);
+    void startOrder(int level);
     void openWorkbench();
     void showHistory();
     void showShop();
@@ -50,16 +50,11 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
-    struct PendingAccept {
-        int level = 1;
-        OrderType type = OrderType::Normal;
-    };
-
     void buildUi();
     void loadAndStart();
     bool restoreRun(const RunSnapshot& run);
-    void startOrderInternal(int level, OrderType type, bool show, bool save);
-    void handleAccept(int level, OrderType type);
+    void startOrderInternal(int level, bool show, bool save);
+    void handleAccept(int level);
     void handleDeliver();
     void attemptDeliverySave();
     void finishDelivery();
@@ -91,7 +86,8 @@ private:
     SettlementPage* settlement_ = nullptr;
 
     QString shopReturnPage_;
-    std::optional<PendingAccept> pendingAccept_;
+    bool historyFromSettlement_ = false;
+    std::optional<int> pendingAccept_;
     std::optional<ProgressState> pendingDelivery_;
     DeliveryResult pendingDeliveryResult_;
     std::optional<ProgressState> pendingPurchase_;

@@ -47,11 +47,12 @@ void OrderDeskPage::buildUi() {
     auto* header = new QHBoxLayout();
     header->setSpacing(14);
 
-    auto* back = new QPushButton(QStringLiteral("←  回工作台"));
-    back->setObjectName(QStringLiteral("deskBackButton"));
-    back->setCursor(Qt::PointingHandCursor);
-    connect(back, &QPushButton::clicked, this, &OrderDeskPage::backRequested);
-    header->addWidget(back, 0, Qt::AlignVCenter);
+    backButton_ = new QPushButton();
+    backButton_->setObjectName(QStringLiteral("deskBackButton"));
+    backButton_->setCursor(Qt::PointingHandCursor);
+    setBackToSettlement(false);
+    connect(backButton_, &QPushButton::clicked, this, &OrderDeskPage::backRequested);
+    header->addWidget(backButton_, 0, Qt::AlignVCenter);
 
     header->addWidget(makeLabel(QStringLiteral("历史订单"), "pageTitle"), 1);
 
@@ -73,19 +74,9 @@ void OrderDeskPage::buildUi() {
     header->addWidget(shopButton, 0, Qt::AlignVCenter);
     root->addLayout(header);
 
-    auto* runRow = new QHBoxLayout();
-    runRow->setSpacing(10);
     runLabel_ = makeLabel(QString(), "deskRunLabel");
     runLabel_->setStyleSheet(QStringLiteral("color:#cbb5a2; font-size:12px;"));
-    runRow->addWidget(runLabel_, 1);
-    resumeButton_ = new QPushButton(QStringLiteral("继续当前订单"));
-    resumeButton_->setObjectName(QStringLiteral("resumeButton"));
-    resumeButton_->setProperty("accent", true);
-    resumeButton_->setCursor(Qt::PointingHandCursor);
-    resumeButton_->setMinimumHeight(36);
-    connect(resumeButton_, &QPushButton::clicked, this, &OrderDeskPage::resumeRequested);
-    runRow->addWidget(resumeButton_, 0, Qt::AlignVCenter);
-    root->addLayout(runRow);
+    root->addWidget(runLabel_);
 
     messageLabel_ = new QLabel();
     messageLabel_->setObjectName(QStringLiteral("deskMessage"));
@@ -177,38 +168,21 @@ void OrderDeskPage::buildUi() {
         layout->addWidget(reward);
         if (level.offersOrderChallenge) {
             layout->addWidget(makeLabel(
-                QStringLiteral("偏好 · 红色第一、蓝色最后"), "caption"));
+                QStringLiteral("可选顺序挑战 · 红色第一、蓝色最后"), "caption"));
         }
 
-        entry.normal = new QPushButton(level.index == 1
-                                          ? QStringLiteral("接下第一单")
-                                          : QStringLiteral("接普通单"));
-        entry.normal->setObjectName(
+        entry.accept = new QPushButton();
+        entry.accept->setObjectName(
             QStringLiteral("acceptLevel%1").arg(level.index));
-        entry.normal->setCursor(Qt::PointingHandCursor);
-        entry.normal->setMinimumHeight(38);
+        entry.accept->setCursor(Qt::PointingHandCursor);
+        entry.accept->setMinimumHeight(38);
         if (level.index == 1) {
-            entry.normal->setProperty("accent", true);
+            entry.accept->setProperty("accent", true);
         }
-        connect(entry.normal, &QPushButton::clicked, this, [this, level]() {
-            emit acceptRequested(level.index, OrderType::Normal);
+        connect(entry.accept, &QPushButton::clicked, this, [this, index = level.index]() {
+            emit acceptRequested(index);
         });
-        layout->addWidget(entry.normal);
-
-        if (level.offersOrderChallenge) {
-            entry.preference =
-                new QPushButton(QStringLiteral("接偏好单"));
-            entry.preference->setObjectName(QStringLiteral("acceptLevel3Preference"));
-            entry.preference->setProperty("accent", true);
-            entry.preference->setCursor(Qt::PointingHandCursor);
-            entry.preference->setMinimumHeight(38);
-            connect(entry.preference, &QPushButton::clicked, this, [this, level]() {
-                emit acceptRequested(level.index, OrderType::Preference);
-            });
-            layout->addWidget(entry.preference);
-        }
-
-        entry.frame = card;
+        layout->addWidget(entry.accept);
         cards_.push_back(entry);
         cardsRow->addWidget(card, 1);
     }
@@ -220,12 +194,15 @@ void OrderDeskPage::setProgress(const ProgressState& progress) {
     refresh();
 }
 
-void OrderDeskPage::setCurrentRun(bool hasRun, int level, OrderType type, bool solved) {
-    hasRun_ = hasRun;
+void OrderDeskPage::setCurrentRun(int level, bool solved) {
     runLevel_ = level;
-    runType_ = type;
     runSolved_ = solved;
     refresh();
+}
+
+void OrderDeskPage::setBackToSettlement(bool backToSettlement) {
+    backButton_->setText(backToSettlement ? QStringLiteral("←  回结算")
+                                          : QStringLiteral("←  回工作台"));
 }
 
 void OrderDeskPage::setMessage(const QString& text, bool error) {
@@ -271,18 +248,13 @@ void OrderDeskPage::clearSaveError() {
 void OrderDeskPage::refresh() {
     balanceLabel_->setText(money(progress_.balance));
 
-    runLabel_->setVisible(hasRun_);
-    if (hasRun_) {
+    runLabel_->setVisible(runLevel_ > 0);
+    if (runLevel_ > 0) {
         runLabel_->setText(
             QStringLiteral("当前：第 %1 关 · %2%3")
                 .arg(runLevel_)
-                .arg(orderTypeName(runType_))
+                .arg(levelTitle(runLevel_))
                 .arg(runSolved_ ? QStringLiteral(" · 待交货") : QStringLiteral(" · 制作中")));
-        resumeButton_->setText(
-            QStringLiteral("继续第 %1 关").arg(runLevel_));
-        resumeButton_->show();
-    } else {
-        resumeButton_->hide();
     }
 
     const std::vector<LevelDefinition>& levels = levelDefinitions();
@@ -301,32 +273,12 @@ void OrderDeskPage::refresh() {
                                          : QStringLiteral("已开放"))
                      : QStringLiteral("未开放"));
 
-        card.normal->setEnabled(unlocked);
-        if (card.preference != nullptr) {
-            card.preference->setEnabled(unlocked);
-        }
-
-        if (!unlocked) {
-            card.normal->setToolTip(QStringLiteral("完成第 %1 关交货后开放")
-                                        .arg(level.index - 1));
-        } else {
-            card.normal->setToolTip(QString());
-        }
-
-        if (level.index == 1) {
-            card.normal->setText(
-                deliveredBefore ? QStringLiteral("重玩第一单")
-                                : QStringLiteral("接下第一单"));
-        } else {
-            card.normal->setText(deliveredBefore ? QStringLiteral("重玩普通单")
-                                                 : QStringLiteral("接普通单"));
-        }
-        if (card.preference != nullptr) {
-            card.preference->setText(
-                deliveredBefore
-                    ? QStringLiteral("重玩偏好单")
-                    : QStringLiteral("接偏好单"));
-        }
+        card.accept->setEnabled(unlocked);
+        card.accept->setToolTip(unlocked ? QString()
+            : QStringLiteral("完成第 %1 关交货后开放").arg(level.index - 1));
+        card.accept->setText(level.index == runLevel_ ? QStringLiteral("继续本关")
+                             : deliveredBefore ? QStringLiteral("重玩本关")
+                                               : QStringLiteral("接单"));
     }
 }
 

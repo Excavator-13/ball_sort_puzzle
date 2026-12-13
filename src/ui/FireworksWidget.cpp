@@ -37,8 +37,6 @@ void FireworksWidget::playArrangement(const ShowArrangement& arrangement,
     timer_.stop();
     playing_ = false;
     static_ = false;
-    finished_ = false;
-    looping_ = false;
     arrangement_ = arrangement;
     clearCaches();
     if (arrangement_.shots.empty()) {
@@ -92,8 +90,6 @@ void FireworksWidget::playSingle(fireworks::Color color,
 void FireworksWidget::showStatic(const ShowArrangement& arrangement) {
     timer_.stop();
     playing_ = false;
-    finished_ = false;
-    looping_ = false;
     static_ = true;
     arrangement_ = arrangement;
     currentIndex_ = arrangement_.shots.empty()
@@ -103,17 +99,19 @@ void FireworksWidget::showStatic(const ShowArrangement& arrangement) {
     update();
 }
 
-void FireworksWidget::stop() {
+void FireworksWidget::stopPlayback() {
     timer_.stop();
     playing_ = false;
     static_ = false;
-    finished_ = false;
-    looping_ = false;
     currentIndex_ = -1;
     nextBurst_ = 0;
+    update();
+}
+
+void FireworksWidget::stop() {
+    stopPlayback();
     arrangement_ = ShowArrangement();
     clearCaches();
-    update();
 }
 
 void FireworksWidget::setRadiusFraction(qreal fraction) {
@@ -166,20 +164,10 @@ void FireworksWidget::tick() {
         ++nextBurst_;
     }
 
-    if (looping_) {
-        if (elapsed >= kShotDurationMs) {
-            clock_.restart();
-            nextBurst_ = 0;
-            currentIndex_ = 0;
-        }
-    } else {
-        const qint64 lastStart = static_cast<qint64>(std::max(0, count - 1)) * intervalMs_;
-        if (elapsed >= lastStart + kShotDurationMs) {
-            playing_ = false;
-            finished_ = true;
-            timer_.stop();
-            emit sequenceFinished();
-        }
+    const qint64 lastStart = static_cast<qint64>(count - 1) * intervalMs_;
+    if (elapsed >= lastStart + kShotDurationMs) {
+        stopPlayback();
+        emit sequenceFinished();
     }
     update();
 }
@@ -207,6 +195,9 @@ void FireworksWidget::paintEvent(QPaintEvent*) {
         return;
     }
 
+    if (!playing_ && !static_) {
+        return;
+    }
     const qint64 elapsed = playing_ ? clock_.elapsed() : 0;
     const int count = static_cast<int>(arrangement_.shots.size());
 
@@ -218,10 +209,10 @@ void FireworksWidget::paintEvent(QPaintEvent*) {
         qreal progress = 0.0;
         if (static_) {
             progress = 0.55;
-        } else if (playing_) {
+        } else {
             const qint64 start = static_cast<qint64>(index) * intervalMs_;
             const qint64 age = elapsed - start;
-            if (age < 0 || age > kShotDurationMs) {
+            if (age < 0 || age >= kShotDurationMs) {
                 continue;
             }
             if (age < kShotRiseMs) {
@@ -230,12 +221,6 @@ void FireworksWidget::paintEvent(QPaintEvent*) {
             }
             progress = static_cast<qreal>(age - kShotRiseMs) /
                        (kShotDurationMs - kShotRiseMs);
-        } else if (finished_ && index == count - 1) {
-            // Keep the final burst on screen so the stage still looks alive
-            // after the last firework has finished.
-            progress = 0.66;
-        } else {
-            continue;
         }
 
         paintBurst(painter, geometry, shot, targets, progress);

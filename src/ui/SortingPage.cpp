@@ -98,19 +98,10 @@ void SortingPage::buildUi() {
 
     auto* titles = new QVBoxLayout();
     titles->setSpacing(2);
-    auto* titleRow = new QHBoxLayout();
-    titleRow->setSpacing(10);
     title_ = makeLabel(QStringLiteral("第 1 关 · 玻璃橱窗"), "sortingTitle");
     title_->setStyleSheet(
         QStringLiteral("font-size:25px; font-weight:700; color:#fff5e9;"));
-    titleRow->addWidget(title_);
-    orderBadge_ = makeLabel(QStringLiteral("普通单"), "orderBadge");
-    orderBadge_->setStyleSheet(
-        QStringLiteral("color:#d8c4b4; background:#2b1d18; border:1px solid #4a3328; "
-                       "border-radius:9px; padding:3px 9px; font-size:12px;"));
-    titleRow->addWidget(orderBadge_, 0, Qt::AlignVCenter);
-    titleRow->addStretch(1);
-    titles->addLayout(titleRow);
+    titles->addWidget(title_);
     rewardLabel_ = makeLabel(QStringLiteral("基础报酬 ¥30"), "sortingRewardLabel");
     rewardLabel_->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:12px;"));
     titles->addWidget(rewardLabel_);
@@ -394,7 +385,6 @@ void SortingPage::refreshHeader() {
     title_->setText(QStringLiteral("第 %1 关 · %2")
                         .arg(puzzle.level)
                         .arg(levelTitle(puzzle.level)));
-    orderBadge_->setText(orderTypeName(puzzle.type));
     balanceLabel_->setText(money(balance_));
 
     rewardLabel_->setText(QStringLiteral("基础报酬 %1").arg(money(puzzle.baseReward)));
@@ -522,7 +512,6 @@ void SortingPage::clearShapeSelectors() {
 void SortingPage::rebuildShapeSelectors(const std::vector<int>& tubes) {
     clearShapeSelectors();
 
-    const bool hasChoices = loadout_.starOwned || loadout_.textOwned;
     for (const int tube : tubes) {
         auto* combo = new QComboBox(board_);
         combo->setObjectName(QStringLiteral("shapeCombo%1").arg(tube));
@@ -532,12 +521,8 @@ void SortingPage::rebuildShapeSelectors(const std::vector<int>& tubes) {
             QStringLiteral("QComboBox { background:#241813; border:1px solid #805f43; "
                            "border-radius:7px; padding:2px 18px 2px 6px; font-size:12px; }"
                            "QComboBox::drop-down { width:18px; border:0; }"));
-        combo->addItem(hasChoices ? QStringLiteral("随装备") : shapeName(FireworkShape::Circle),
-                       static_cast<int>(FireworkShape::Default));
-        if (hasChoices) {
-            combo->addItem(shapeName(FireworkShape::Circle),
-                           static_cast<int>(FireworkShape::Circle));
-        }
+        combo->addItem(shapeName(FireworkShape::Circle),
+                       static_cast<int>(FireworkShape::Circle));
         if (loadout_.starOwned) {
             combo->addItem(shapeName(FireworkShape::Star),
                            static_cast<int>(FireworkShape::Star));
@@ -547,20 +532,17 @@ void SortingPage::rebuildShapeSelectors(const std::vector<int>& tubes) {
                            static_cast<int>(FireworkShape::Text));
         }
         combo->view()->setMinimumWidth(combo->sizeHint().width());
-        const int current = combo->findData(static_cast<int>(session_->tubeShape(tube)));
+        const FireworkShape saved = session_->tubeShape(tube);
+        const FireworkShape resolved =
+            saved == FireworkShape::Default ? loadout_.defaultShape() : saved;
+        const int current = combo->findData(static_cast<int>(resolved));
         if (current >= 0) {
             combo->setCurrentIndex(current);
         }
-        const auto updateTooltip = [this, combo]() {
-            combo->setToolTip(combo->currentData().toInt() ==
-                                      static_cast<int>(FireworkShape::Default)
-                                  ? shapeName(loadout_.defaultShape())
-                                  : combo->currentText());
-        };
-        updateTooltip();
-        connect(combo, &QComboBox::currentIndexChanged, this,
-                [this, tube, combo, updateTooltip](int index) {
-                    updateTooltip();
+        combo->setToolTip(combo->currentText());
+        connect(combo, &QComboBox::activated, this,
+                [this, tube, combo](int index) {
+                    combo->setToolTip(combo->itemText(index));
                     const auto shape = static_cast<FireworkShape>(combo->itemData(index).toInt());
                     if (session_->setTubeShape(tube, shape)) {
                         emit runChanged();
@@ -576,7 +558,7 @@ void SortingPage::positionShapeSelectors() {
         if (!bounds.isEmpty()) {
             combo->setGeometry(bounds);
         }
-        combo->setEnabled(!session_->delivered() && combo->count() > 1);
+        combo->setEnabled(!session_->delivered());
         combo->setVisible(!bounds.isEmpty());
     }
 }

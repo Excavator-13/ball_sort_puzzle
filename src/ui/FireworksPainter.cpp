@@ -376,7 +376,7 @@ void paintBurst(QPainter& painter, const BurstGeometry& geometry,
 
     if (!targets.textPath.isEmpty()) {
         QColor glow = base.lighter(140);
-        glow.setAlphaF(0.14 + 0.24 * (1.0 - easedProgress));
+        glow.setAlphaF(0.38 * (1.0 - easedProgress));
         painter.setPen(QPen(glow, 1.6));
         painter.setBrush(Qt::NoBrush);
         painter.drawPath(targets.textPath);
@@ -457,8 +457,9 @@ void paintReflection(QPainter& painter, const BurstGeometry& geometry,
     QLinearGradient veil(QPointF(geometry.canvas.center().x(), geometry.waterline),
                          QPointF(geometry.canvas.center().x(),
                                  geometry.canvas.bottom()));
-    veil.setColorAt(0.0, QColor(0x17, 0x23, 0x2D, 18));
-    veil.setColorAt(1.0, QColor(0x0E, 0x15, 0x1D, 80));
+    const qreal fade = clamp01((1.0 - progress) / 0.35);
+    veil.setColorAt(0.0, QColor(0x17, 0x23, 0x2D, qRound(18 * fade)));
+    veil.setColorAt(1.0, QColor(0x0E, 0x15, 0x1D, qRound(80 * fade)));
     painter.save();
     painter.setClipRect(QRectF(geometry.canvas.left(), geometry.waterline,
                                geometry.canvas.width(),

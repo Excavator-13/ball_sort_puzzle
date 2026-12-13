@@ -10,6 +10,7 @@
 #include "ui/SortingPage.h"
 #include "ui/Theme.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -20,7 +21,10 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -116,6 +120,15 @@ void setChallenge(MainWindow& window, const char* objectName, bool checked) {
     QTest::qWait(40);
 }
 
+void chooseShape(QComboBox* combo, FireworkShape shape) {
+    const int index = combo->findData(static_cast<int>(shape));
+    QVERIFY(index >= 0);
+    combo->showPopup();
+    combo->view()->setCurrentIndex(combo->model()->index(index, 0));
+    QTest::keyClick(combo->view(), Qt::Key_Return);
+    QCOMPARE(combo->currentIndex(), index);
+}
+
 void solveLevelOne(MainWindow& window) {
     clickTube(window, 1);
     clickTube(window, 0);
@@ -182,13 +195,19 @@ class UiWalkthroughTest : public QObject {
 private slots:
     void startupOpensWorkbenchWithLevelOne();
     void historyListsThreeFixedLevels();
+    void legacyV2HistoryResumesSavedChallenges_data();
+    void legacyV2HistoryResumesSavedChallenges();
     void switchOrderNeedsConfirmation();
+    void historyReturnsToOriginalPage();
     void abandonNeedsConfirmation();
     void timedChallengeCountsPausesAndStops();
     void timedOutKeepsBaseReward();
     void levelThreeDoubleChallengePaysTips();
+    void levelThreeConflictAndTimeoutUpdateBeforeDelivery();
     void perTubeShapesAreUsedByTheShow();
     void undoingAFireworkRemovesOnlyItsShapeConfig();
+    void sixTubeShapeSelectorsKeepBoardGeometry_data();
+    void sixTubeShapeSelectorsKeepBoardGeometry();
     void deliverySaveFailureRetriesOnce();
     void purchaseSaveFailureRetriesOnce();
     void shopEconomyLampAndPersistence();
@@ -201,6 +220,8 @@ private slots:
     void legacyV1SaveMigratesToWorkbench();
     void restartUnlocksChallengeSelection();
     void shopPreviewsAreFreeAndTrialsDoNotEquip();
+    void showClearsCanvasAfterDeliveryAndReplay_data();
+    void showClearsCanvasAfterDeliveryAndReplay();
     void lakesideShowUsesDefaultStarAndWrappedColour();
     void timeLimitsLeaveHeadroomForReferenceRoutes();
     void walksThroughAllThreeLevels();
@@ -255,15 +276,80 @@ void UiWalkthroughTest::historyListsThreeFixedLevels() {
     QCOMPARE(labelText(window, "levelStatus1"), QStringLiteral("已通关 · 可重玩"));
     QCOMPARE(labelText(window, "levelStatus2"), QStringLiteral("已通关 · 可重玩"));
     QCOMPARE(labelText(window, "levelStatus3"), QStringLiteral("已开放"));
-    QVERIFY(findButton(window, "acceptLevel3") != nullptr);
-    QVERIFY(findButton(window, "acceptLevel3Preference") != nullptr);
+    for (const char* name : {"acceptLevel1", "acceptLevel2", "acceptLevel3"}) {
+        auto* accept = findButton(window, name);
+        QVERIFY(accept != nullptr);
+        QCOMPARE(accept->parentWidget()->findChildren<QPushButton*>().size(), 1);
+    }
+    QCOMPARE(findButton(window, "acceptLevel3")->text(), QStringLiteral("继续本关"));
+    QVERIFY(findButton(window, "acceptLevel3Preference") == nullptr);
     QVERIFY(findButton(window, "acceptLevel4") == nullptr);
-    QVERIFY(findButton(window, "resumeButton") != nullptr);
     saveScreenshot(&window, QStringLiteral("02-order-history"));
 
-    clickButton(window, "resumeButton");
+    clickButton(window, "acceptLevel3");
     QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
     QCOMPARE(window.session()->puzzle().level, 3);
+    QVERIFY(findWidget(window, "orderBadge") == nullptr);
+}
+
+void UiWalkthroughTest::legacyV2HistoryResumesSavedChallenges_data() {
+    QTest::addColumn<QString>("legacyType");
+    QTest::addColumn<bool>("ordered");
+    QTest::newRow("normal with order challenge") << QStringLiteral("normal") << true;
+    QTest::newRow("preference without order challenge") << QStringLiteral("preference") << false;
+}
+
+void UiWalkthroughTest::legacyV2HistoryResumesSavedChallenges() {
+    QFETCH(QString, legacyType);
+    QFETCH(bool, ordered);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray fixture = QStringLiteral(R"({
+        "version": 2,
+        "progress": {"balance": 0, "maxUnlockedLevel": 3, "ownedItems": [], "equippedItems": []},
+        "run": {"level": 3, "type": "%1", "elapsedMs": 4200, "locked": true,
+                "challenges": {"timed": true, "ordered": %2},
+                "moves": [[0,4], [0,5], [1,0]]}
+    })").arg(legacyType, ordered ? QStringLiteral("true") : QStringLiteral("false")).toUtf8();
+    QCOMPARE(file.write(fixture), fixture.size());
+    file.close();
+
+    FakeClock clock;
+    MainWindow window(std::make_unique<SaveStore>(path), clock.function());
+    window.show();
+    auto* session = window.session();
+    const std::vector<MoveRecord> moves{{0, 4}, {0, 5}, {1, 0}};
+    QCOMPARE(session->puzzle().level, 3);
+    QCOMPARE(session->moves(), moves);
+    QCOMPARE(session->elapsedMs(), 4200);
+    QVERIFY(session->challenges().timed);
+    QCOMPARE(session->challenges().ordered, ordered);
+    QVERIFY(session->challengesLocked());
+    QVERIFY(session->canUndo());
+    QVERIFY(!findWidget(window, "timedChallengeCheck")->isEnabled());
+    QVERIFY(labelText(window, "sortingTitle").contains(levelTitle(3)));
+    const BoardState beforeHistory = session->state();
+    clickButton(window, "historyButton");
+    clickButton(window, "acceptLevel3");
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+    QVERIFY(!isVisible(window, "switchPrompt"));
+    QCOMPARE(window.session(), session);
+    QCOMPARE(session->state(), beforeHistory);
+    QCOMPARE(session->elapsedMs(), 4200);
+
+    clickButton(window, "undoButton");
+    QCOMPARE(session->moves(), (std::vector<MoveRecord>{{0, 4}, {0, 5}}));
+    const auto& route = referenceRoute(3, OrderType::Preference);
+    replayViaUi(window, {route.begin() + 2, route.end()}, 0);
+    QVERIFY(session->isSolved());
+    clickButton(window, "deliverButton");
+    QCOMPARE(labelText(window, "settlementTimingLabel"), QStringLiteral("+¥10"));
+    QCOMPARE(labelText(window, "settlementTipLabel"),
+             ordered ? QStringLiteral("+¥10") : QStringLiteral("未选挑战"));
+    QCOMPARE(window.progress().balance, ordered ? 50 : 40);
 }
 
 void UiWalkthroughTest::switchOrderNeedsConfirmation() {
@@ -313,6 +399,72 @@ void UiWalkthroughTest::switchOrderNeedsConfirmation() {
     QCOMPARE(window.session()->puzzle().type, OrderType::Normal);
     QVERIFY(window.session()->moves().empty());
     saveScreenshot(&window, QStringLiteral("03-switch-confirmed"));
+}
+
+void UiWalkthroughTest::historyReturnsToOriginalPage() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    seedSave(path, gearedProgress(3));
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.show();
+    clickButton(window, "historyButton");
+    clickButton(window, "acceptLevel1");
+    clickButton(window, "confirmSwitchButton");
+    clickTube(window, 1);
+    clickTube(window, 0);
+    const BoardState board = window.session()->state();
+    clickButton(window, "historyButton");
+    QVERIFY(findButton(window, "deskBackButton")->text().contains(QStringLiteral("工作台")));
+    clickButton(window, "deskBackButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+    QCOMPARE(window.session()->puzzle().level, 1);
+    QCOMPARE(window.session()->state(), board);
+    clickTube(window, 2);
+    clickTube(window, 1);
+    QVERIFY(window.session()->isSolved());
+    clickButton(window, "deliverButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("settlementPage"));
+    QCOMPARE(window.progress().balance, 230);
+    QCOMPARE(window.progress().maxUnlockedLevel, 3);
+
+    auto* canvas = window.settlementPage()->fireworks();
+    const auto* delivered = window.session();
+    const ShowArrangement original = window.settlementPage()->arrangement();
+    QVERIFY(canvas->isPlaying());
+    clickButton(window, "settlementDeskButton");
+    QVERIFY(findButton(window, "deskBackButton")->text().contains(QStringLiteral("结算")));
+    QVERIFY(!canvas->isPlaying());
+    clickButton(window, "shopButton");
+    clickButton(window, "shopBackButton");
+    clickButton(window, "deskBackButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("settlementPage"));
+    QCOMPARE(window.session(), delivered);
+    QVERIFY(!window.hasUnfinishedRun());
+    QVERIFY(!SaveStore(path).load().run);
+    QCOMPARE(labelText(window, "settlementOrderLabel"),
+             QStringLiteral("第 1 关 · %1").arg(levelTitle(1)));
+    QCOMPARE(labelText(window, "settlementBaseLabel"), QStringLiteral("¥30"));
+    QCOMPARE(labelText(window, "settlementBalanceLabel"), QStringLiteral("¥230"));
+    QVERIFY(!canvas->isPlaying());
+    QVERIFY(canvas->lakeside());
+
+    QSignalSpy started(canvas, &FireworksWidget::burstStarted);
+    clickButton(window, "settlementReplayButton");
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(started.first().first().toInt(), 0);
+    QVERIFY(canvas->isPlaying());
+    const ShowArrangement& replay = canvas->arrangement();
+    QCOMPARE(replay.lakeside, original.lakeside);
+    QCOMPARE(replay.shots.size(), original.shots.size());
+    for (std::size_t i = 0; i < original.shots.size(); ++i) {
+        QCOMPARE(replay.shots[i].color, original.shots[i].color);
+        QCOMPARE(replay.shots[i].shape, original.shots[i].shape);
+        QCOMPARE(replay.shots[i].text, original.shots[i].text);
+        QCOMPARE(replay.shots[i].x, original.shots[i].x);
+        QCOMPARE(replay.shots[i].y, original.shots[i].y);
+    }
+    QCOMPARE(window.progress().balance, 230);
 }
 
 void UiWalkthroughTest::abandonNeedsConfirmation() {
@@ -504,6 +656,14 @@ void UiWalkthroughTest::levelThreeDoubleChallengePaysTips() {
     }
     saveScreenshot(&window, QStringLiteral("07-double-challenge-met"));
 
+    clickButton(window, "undoButton");
+    QVERIFY(labelText(window, "sortingTimerLabel").startsWith(QStringLiteral("计时")));
+    QCOMPARE(labelText(window, "preferenceStatusLabel"), QStringLiteral("待达成"));
+    QCOMPARE(window.progress().balance, 0);
+    replayViaUi(window, {referenceRoute(3, OrderType::Preference).back()}, 0);
+    QCOMPARE(labelText(window, "sortingTimerLabel"), QStringLiteral("已达成 · 小费 +¥10"));
+    QCOMPARE(labelText(window, "preferenceStatusLabel"), QStringLiteral("已达成 · 小费 +¥10"));
+
     clickButton(window, "deliverButton");
     QTest::qWait(300);
     QCOMPARE(window.progress().balance, 50);
@@ -512,6 +672,38 @@ void UiWalkthroughTest::levelThreeDoubleChallengePaysTips() {
     QCOMPARE(labelText(window, "settlementTipLabel"), QStringLiteral("+¥10"));
     QCOMPARE(labelText(window, "settlementBalanceLabel"), QStringLiteral("¥50"));
     saveScreenshot(&window, QStringLiteral("08-double-challenge-settlement"));
+}
+
+void UiWalkthroughTest::levelThreeConflictAndTimeoutUpdateBeforeDelivery() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.maxUnlockedLevel = 3;
+    seedSave(path, seeded);
+    FakeClock clock;
+    MainWindow window(std::make_unique<SaveStore>(path), clock.function());
+    window.show();
+    setChallenge(window, "timedChallengeCheck", true);
+    setChallenge(window, "orderChallengeCheck", true);
+    const auto& route = referenceRoute(3, OrderType::Normal);
+    replayViaUi(window, {route.begin(), route.begin() + 10}, 0);
+    QCOMPARE(labelText(window, "preferenceStatusLabel"), QStringLiteral("顺序冲突"));
+    clickButton(window, "undoButton");
+    QCOMPARE(labelText(window, "preferenceStatusLabel"), QStringLiteral("待达成"));
+    replayViaUi(window, {route.begin() + 9, route.end()}, 0);
+    QVERIFY(window.session()->isSolved());
+    QCOMPARE(labelText(window, "sortingTimerLabel"), QStringLiteral("已达成 · 小费 +¥10"));
+    QCOMPARE(labelText(window, "preferenceStatusLabel"), QStringLiteral("顺序冲突"));
+    clickButton(window, "undoButton");
+    clock.advance(121000);
+    QTRY_COMPARE(labelText(window, "sortingTimerLabel"), QStringLiteral("已超时"));
+    replayViaUi(window, {route.back()}, 0);
+    QCOMPARE(labelText(window, "sortingTimerLabel"), QStringLiteral("已超时"));
+    QCOMPARE(labelText(window, "preferenceStatusLabel"), QStringLiteral("顺序冲突"));
+    QCOMPARE(window.progress().balance, 0);
+    clickButton(window, "deliverButton");
+    QCOMPARE(window.progress().balance, 30);
 }
 
 void UiWalkthroughTest::perTubeShapesAreUsedByTheShow() {
@@ -538,12 +730,16 @@ void UiWalkthroughTest::perTubeShapesAreUsedByTheShow() {
     QVERIFY(combo0->isVisible());
     QCOMPARE(combo0->parentWidget(), board);
     QCOMPARE(combo0->geometry(), board->shapeSelectorRect(0));
-    QCOMPARE(combo0->currentText(), QStringLiteral("随装备"));
-    QCOMPARE(combo0->findText(QStringLiteral("圆形")), 1);
+    QCOMPARE(combo0->currentData().toInt(), static_cast<int>(FireworkShape::Star));
+    QCOMPARE(combo0->count(), 3);
+    QCOMPARE(combo0->itemData(0).toInt(), static_cast<int>(FireworkShape::Circle));
+    QCOMPARE(combo0->itemData(1).toInt(), static_cast<int>(FireworkShape::Star));
+    QCOMPARE(combo0->itemData(2).toInt(), static_cast<int>(FireworkShape::Text));
+    QCOMPARE(window.session()->tubeShape(0), FireworkShape::Default);
     QCOMPARE(board->geometry(), initialBoard);
     QCOMPARE(board->tubeCenter(0), initialTube);
     QVERIFY(combo0->findData(static_cast<int>(FireworkShape::Text)) >= 0);
-    combo0->setCurrentIndex(combo0->findData(static_cast<int>(FireworkShape::Star)));
+    chooseShape(combo0, FireworkShape::Star);
     QTest::qWait(60);
 
     clickTube(window, 2);
@@ -552,7 +748,16 @@ void UiWalkthroughTest::perTubeShapesAreUsedByTheShow() {
     auto* combo1 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
     QVERIFY(combo1 != nullptr);
     QCOMPARE(board->geometry(), initialBoard);
-    combo1->setCurrentIndex(combo1->findData(static_cast<int>(FireworkShape::Text)));
+    clickButton(window, "sortingShopButton");
+    clickButton(window, "toggleStarButton");
+    clickButton(window, "shopBackButton");
+    combo0 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
+    combo1 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
+    QVERIFY(combo0 != nullptr && combo1 != nullptr);
+    QCOMPARE(combo0->currentData().toInt(), static_cast<int>(FireworkShape::Star));
+    QCOMPARE(combo1->currentData().toInt(), static_cast<int>(FireworkShape::Circle));
+    QCOMPARE(window.session()->tubeShape(1), FireworkShape::Default);
+    chooseShape(combo1, FireworkShape::Text);
     QTest::qWait(60);
     window.resize(1080, 740);
     QTest::qWait(100);
@@ -615,8 +820,7 @@ void UiWalkthroughTest::undoingAFireworkRemovesOnlyItsShapeConfig() {
     QTest::qWait(700);
     auto* redCombo = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
     QVERIFY(redCombo != nullptr);
-    redCombo->setCurrentIndex(
-        redCombo->findData(static_cast<int>(FireworkShape::Star)));
+    chooseShape(redCombo, FireworkShape::Star);
     QTest::qWait(60);
 
     clickTube(window, 2);
@@ -624,8 +828,7 @@ void UiWalkthroughTest::undoingAFireworkRemovesOnlyItsShapeConfig() {
     QTest::qWait(700);
     auto* blueCombo = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
     QVERIFY(blueCombo != nullptr);
-    blueCombo->setCurrentIndex(
-        blueCombo->findData(static_cast<int>(FireworkShape::Text)));
+    chooseShape(blueCombo, FireworkShape::Text);
     QTest::qWait(60);
     QCOMPARE(static_cast<int>(window.session()->tubeShapes().size()), 2);
 
@@ -640,6 +843,56 @@ void UiWalkthroughTest::undoingAFireworkRemovesOnlyItsShapeConfig() {
     QCOMPARE(window.session()->tubeShape(0), FireworkShape::Star);
     QCOMPARE(static_cast<int>(window.session()->tubeShapes().size()), 1);
     QVERIFY(!findButton(window, "deliverButton")->isEnabled());
+}
+
+void UiWalkthroughTest::sixTubeShapeSelectorsKeepBoardGeometry_data() {
+    QTest::addColumn<bool>("minimumSize");
+    QTest::newRow("default window") << false;
+    QTest::newRow("minimum window") << true;
+}
+
+void UiWalkthroughTest::sixTubeShapeSelectorsKeepBoardGeometry() {
+    QFETCH(bool, minimumSize);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    seedSave(path, gearedProgress(3));
+    MainWindow window(std::make_unique<SaveStore>(path));
+    if (minimumSize) {
+        window.resize(window.minimumSize());
+    }
+    window.show();
+    QTest::qWait(120);
+    auto* board = window.sortingPage()->board();
+    const QRect original = board->geometry();
+    std::vector<QPoint> centers;
+    for (int tube = 0; tube < 6; ++tube) {
+        centers.push_back(board->tubeCenter(tube));
+    }
+    const auto verify = [&](int count) {
+        QCOMPARE(board->geometry(), original);
+        int visible = 0;
+        for (int tube = 0; tube < 6; ++tube) {
+            QCOMPARE(board->tubeCenter(tube), centers[tube]);
+            auto* combo = board->findChild<QComboBox*>(QStringLiteral("shapeCombo%1").arg(tube));
+            if (!combo) {
+                continue;
+            }
+            QVERIFY(combo->isVisible());
+            QCOMPARE(combo->geometry(), board->shapeSelectorRect(tube));
+            QVERIFY(board->rect().contains(combo->geometry()));
+            QVERIFY(combo->geometry().bottom() < centers[tube].y());
+            QVERIFY(qAbs(combo->geometry().center().x() - centers[tube].x()) <= 1);
+            ++visible;
+        }
+        QCOMPARE(visible, count);
+    };
+    verify(0);
+    replayViaUi(window, referenceRoute(3, OrderType::Preference), 0);
+    QTest::qWait(350);
+    verify(4);
+    clickButton(window, "undoButton");
+    verify(3);
 }
 
 void UiWalkthroughTest::deliverySaveFailureRetriesOnce() {
@@ -713,37 +966,65 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
 
     clickButton(window, "sortingShopButton");
     QCOMPARE(window.currentPageName(), QStringLiteral("shopPage"));
-    QWidget* shopScroll = findWidget(window, "shopScroll");
+    auto* shopScroll = window.findChild<QScrollArea*>(QStringLiteral("shopScroll"));
     QVERIFY(shopScroll != nullptr);
-    const QRect shopGrid = shopScroll->geometry();
-    window.saveStore()->setWriteFailureForTesting(true);
-    clickButton(window, "buyWoodButton");
-    QTest::qWait(120);
+    auto* edit = window.findChild<QLineEdit*>(QStringLiteral("customTextEdit"));
+    QVERIFY(edit != nullptr);
+    // Exercise a scrolled viewport even on platforms where the full grid fits.
+    shopScroll->setMaximumHeight(450);
+    QTest::qWait(40);
+    shopScroll->ensureWidgetVisible(findButton(window, "buyTextButton"));
+    edit->setText(QStringLiteral("新年"));
+    const auto cardRects = [&]() {
+        std::vector<QRect> rects;
+        for (int i = 0; i < shopScroll->widget()->layout()->count(); ++i) {
+            const QWidget* card = shopScroll->widget()->layout()->itemAt(i)->widget();
+            rects.emplace_back(card->mapTo(shopScroll->viewport(), QPoint()), card->size());
+        }
+        return rects;
+    };
+    const QRect scrollGeometry = shopScroll->geometry();
+    const auto originalCards = cardRects();
+    QCOMPARE(originalCards.size(), std::size_t(6));
+    const int scrollPosition = shopScroll->verticalScrollBar()->value();
+    QVERIFY(scrollPosition > 0);
+    const auto verifyGrid = [&]() {
+        QCOMPARE(shopScroll->geometry(), scrollGeometry);
+        QCOMPARE(cardRects(), originalCards);
+        QCOMPARE(shopScroll->verticalScrollBar()->value(), scrollPosition);
+    };
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
     QCOMPARE(window.progress().balance, 100);
-    QVERIFY(!ownsItem(window.progress(), kWoodItemId));
+    QVERIFY(!ownsItem(window.progress(), kTextItemId));
+    verifyGrid();
+
+    window.saveStore()->setWriteFailureForTesting(true);
+    clickButton(window, "confirmTextPurchaseButton");
+    QCOMPARE(window.progress().balance, 100);
+    QVERIFY(!ownsItem(window.progress(), kTextItemId));
+    QVERIFY(!isEquipped(window.progress(), kTextItemId));
     QVERIFY(labelText(window, "shopMessage").contains(QStringLiteral("购买未保存")));
     QVERIFY(findButton(window, "shopRetryButton")->isVisible());
-    QCOMPARE(shopScroll->geometry(), shopGrid);
+    verifyGrid();
 
-    clickButton(window, "buyWoodButton");  // retries the same candidate
-    QTest::qWait(100);
+    clickButton(window, "shopRetryButton");
     QCOMPARE(window.progress().balance, 100);
+    verifyGrid();
 
     window.saveStore()->setWriteFailureForTesting(false);
     clickButton(window, "shopRetryButton");
-    QTest::qWait(200);
-    QCOMPARE(window.progress().balance, 85);
-    QVERIFY(ownsItem(window.progress(), kWoodItemId));
-    QVERIFY(isEquipped(window.progress(), kWoodItemId));
+    QCOMPARE(window.progress().balance, 55);
+    QVERIFY(ownsItem(window.progress(), kTextItemId));
+    QVERIFY(isEquipped(window.progress(), kTextItemId));
     QVERIFY(!isVisible(window, "shopMessage"));
-    QCOMPARE(labelText(window, "woodStatusLabel"), QStringLiteral("已装备"));
-    QCOMPARE(shopScroll->geometry(), shopGrid);
-    QVERIFY(window.sortingPage()->board()->woodOwned());
+    QCOMPARE(labelText(window, "textStatusLabel"), QStringLiteral("已装备"));
+    verifyGrid();
 
     const SaveLoadResult loaded = SaveStore(path).load();
     QVERIFY(loaded.ok);
-    QCOMPARE(loaded.state.balance, 85);
-    QVERIFY(ownsItem(loaded.state, kWoodItemId));
+    QCOMPARE(loaded.state.balance, 55);
+    QVERIFY(isEquipped(loaded.state, kTextItemId));
     QVERIFY(loaded.run.has_value());
 }
 
@@ -883,7 +1164,7 @@ void UiWalkthroughTest::customTextValidationAndCrossRunUse() {
     const int textIndex = combo0->findData(static_cast<int>(FireworkShape::Text));
     QVERIFY(textIndex >= 0);
     QCOMPARE(combo0->itemText(textIndex), QStringLiteral("文字 · 新年"));
-    combo0->setCurrentIndex(textIndex);
+    chooseShape(combo0, FireworkShape::Text);
     QTest::qWait(60);
 
     clickButton(window, "deliverButton");
@@ -1090,7 +1371,7 @@ void UiWalkthroughTest::resumeAfterRestartRestoresRun() {
         auto* combo = window.findChild<QComboBox*>(
             QStringLiteral("shapeCombo%1").arg(tube));
         QVERIFY(combo != nullptr);
-        combo->setCurrentIndex(combo->findData(static_cast<int>(FireworkShape::Star)));
+        chooseShape(combo, FireworkShape::Star);
         QTest::qWait(80);
 
         window.close();
@@ -1266,6 +1547,7 @@ void UiWalkthroughTest::shopPreviewsAreFreeAndTrialsDoNotEquip() {
     QVERIFY(!ownsItem(window.progress(), kStarItemId));
     QCOMPARE(window.progress().balance, 100);
     QVERIFY(starFinished.wait(4000));
+    QVERIFY(starPreview->isStatic());
 
     auto* edit = window.findChild<QLineEdit*>(QStringLiteral("customTextEdit"));
     QVERIFY(edit != nullptr);
@@ -1277,6 +1559,8 @@ void UiWalkthroughTest::shopPreviewsAreFreeAndTrialsDoNotEquip() {
     QVERIFY(!ownsItem(window.progress(), kTextItemId));
     QCOMPARE(window.progress().balance, 100);
     QVERIFY(textFinished.wait(4000));
+    QVERIFY(textPreview->isStatic());
+    QCOMPARE(textPreview->arrangement().shots.front().text, edit->text());
 
     // Purchasing the star immediately plays its one trial and equips it.
     clickButton(window, "buyStarButton");
@@ -1286,6 +1570,55 @@ void UiWalkthroughTest::shopPreviewsAreFreeAndTrialsDoNotEquip() {
     QVERIFY(isEquipped(window.progress(), kStarItemId));
     QVERIFY(starPreview->isPlaying());
     saveScreenshot(&window, QStringLiteral("23-star-trial-on-purchase"));
+}
+
+void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay_data() {
+    QTest::addColumn<bool>("lakeside");
+    QTest::newRow("night sky") << false;
+    QTest::newRow("lake") << true;
+}
+
+void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
+    QFETCH(bool, lakeside);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    seedSave(path, lakeside ? gearedProgress() : newProgress());
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.show();
+    solveLevelOne(window);
+    auto* canvas = window.settlementPage()->fireworks();
+    QSignalSpy finished(canvas, &FireworksWidget::sequenceFinished);
+    QSignalSpy started(canvas, &FireworksWidget::burstStarted);
+    clickButton(window, "deliverButton");
+    QVERIFY(canvas->isPlaying());
+    QCOMPARE(canvas->lakeside(), lakeside);
+    const int balance = window.progress().balance;
+    QVERIFY(finished.wait(4000));
+    const QPixmap captured = canvas->grab();
+    QPixmap background(captured.size());
+    background.setDevicePixelRatio(captured.devicePixelRatio());
+    {
+        QPainter painter(&background);
+        painter.setRenderHint(QPainter::Antialiasing);
+        paintNightSky(painter, QRectF(canvas->rect()));
+        if (lakeside) {
+            paintWater(painter, canvas->geometryAt(0));
+        }
+    }
+    // Rounded corners are composited over the settlement card by QWidget.
+    const int inset = qCeil(16 * captured.devicePixelRatio());
+    const QRect interior = QRect(QPoint(), captured.size()).adjusted(inset, inset, -inset, -inset);
+    const QImage expected = background.toImage().copy(interior);
+    QCOMPARE(captured.toImage().copy(interior).convertToFormat(expected.format()), expected);
+    started.clear();
+    clickButton(window, "settlementReplayButton");
+    QVERIFY(canvas->isPlaying());
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(started.first().first().toInt(), 0);
+    QVERIFY(finished.wait(4000));
+    QCOMPARE(canvas->grab().toImage().copy(interior).convertToFormat(expected.format()), expected);
+    QCOMPARE(window.progress().balance, balance);
 }
 
 void UiWalkthroughTest::lakesideShowUsesDefaultStarAndWrappedColour() {
@@ -1367,7 +1700,7 @@ void UiWalkthroughTest::timeLimitsLeaveHeadroomForReferenceRoutes() {
         window.resize(1180, 820);
         window.show();
         QTest::qWait(80);
-        window.startOrder(measurement.level, measurement.type);
+        window.startOrder(measurement.level);
         setChallenge(window, "timedChallengeCheck", measurement.challenges.timed);
         setChallenge(window, "orderChallengeCheck", measurement.challenges.ordered);
         QCOMPARE(window.session()->timeLimitSeconds(), measurement.limit);
@@ -1424,6 +1757,9 @@ void UiWalkthroughTest::walksThroughAllThreeLevels() {
     QCOMPARE(labelText(window, "levelStatus3"), QStringLiteral("已开放"));
     clickButton(window, "acceptLevel3");
     QCOMPARE(window.session()->puzzle().level, 3);
+    QVERIFY(!window.session()->challenges().timed);
+    QVERIFY(!window.session()->challenges().ordered);
+    QVERIFY(window.session()->canChangeChallenges());
     replayViaUi(window, referenceRoute(3, OrderType::Normal));
     QVERIFY(window.session()->isSolved());
     clickButton(window, "deliverButton");
@@ -1469,11 +1805,13 @@ void UiWalkthroughTest::thirdLevelNeverOpensAFourth() {
     QTest::qWait(120);
     QCOMPARE(window.session()->puzzle().level, 3);
 
+    setChallenge(window, "timedChallengeCheck", true);
+    setChallenge(window, "orderChallengeCheck", true);
     replayViaUi(window, referenceRoute(3, OrderType::Normal));
     QVERIFY(window.session()->isSolved());
     clickButton(window, "deliverButton");
     QTest::qWait(300);
-    QCOMPARE(window.progress().balance, 30);
+    QCOMPARE(window.progress().balance, 40);
     QCOMPARE(window.progress().maxUnlockedLevel, 3);
     QCOMPARE(findButton(window, "settlementNextButton")->text(),
              QStringLiteral("重玩本关"));
@@ -1482,6 +1820,9 @@ void UiWalkthroughTest::thirdLevelNeverOpensAFourth() {
     QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
     QCOMPARE(window.session()->puzzle().level, 3);
     QCOMPARE(window.progress().maxUnlockedLevel, 3);
+    QVERIFY(window.session()->canChangeChallenges());
+    QVERIFY(!window.session()->challenges().timed);
+    QVERIFY(!window.session()->challenges().ordered);
     clickButton(window, "historyButton");
     QVERIFY(findButton(window, "acceptLevel4") == nullptr);
     QVERIFY(findButton(window, "acceptLevel3") != nullptr);

@@ -25,7 +25,8 @@ public:
     explicit OrderDeskPage(QWidget* parent = nullptr);
 
     void setProgress(const ProgressState& progress);
-    void setCurrentRun(bool hasRun, int level, OrderType type, bool solved);
+    void setCurrentRun(int level, bool solved);
+    void setBackToSettlement(bool backToSettlement);
     void setMessage(const QString& text, bool error = false);
     void showSwitchPrompt(const QString& targetLabel);
     void hideSwitchPrompt();
@@ -33,9 +34,8 @@ public:
     void clearSaveError();
 
 signals:
-    void acceptRequested(int level, OrderType type);
+    void acceptRequested(int level);
     void shopRequested();
-    void resumeRequested();
     void backRequested();
     void switchConfirmed();
     void switchCancelled();
@@ -43,25 +43,21 @@ signals:
 
 private:
     struct Card {
-        QFrame* frame = nullptr;
         QLabel* status = nullptr;
-        QPushButton* normal = nullptr;
-        QPushButton* preference = nullptr;
+        QPushButton* accept = nullptr;
     };
 
     void buildUi();
     void refresh();
 
     ProgressState progress_ = newProgress();
-    bool hasRun_ = false;
     int runLevel_ = 0;
-    OrderType runType_ = OrderType::Normal;
     bool runSolved_ = false;
 
     QLabel* balanceLabel_ = nullptr;
     QLabel* messageLabel_ = nullptr;
     QLabel* runLabel_ = nullptr;
-    QPushButton* resumeButton_ = nullptr;
+    QPushButton* backButton_ = nullptr;
     QFrame* switchPrompt_ = nullptr;
     QLabel* switchLabel_ = nullptr;
     QPushButton* switchConfirmButton_ = nullptr;

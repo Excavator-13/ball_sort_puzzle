@@ -88,7 +88,6 @@ private:
     std::map<int, QComboBox*> shapeCombos_;
 
     QLabel* title_ = nullptr;
-    QLabel* orderBadge_ = nullptr;
     QLabel* balanceLabel_ = nullptr;
     QLabel* rewardLabel_ = nullptr;
 

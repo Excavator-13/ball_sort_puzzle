@@ -65,8 +65,13 @@ void MainWindow::buildUi() {
 
     connect(desk_, &OrderDeskPage::acceptRequested, this, &MainWindow::handleAccept);
     connect(desk_, &OrderDeskPage::shopRequested, this, &MainWindow::showShop);
-    connect(desk_, &OrderDeskPage::resumeRequested, this, &MainWindow::openWorkbench);
-    connect(desk_, &OrderDeskPage::backRequested, this, &MainWindow::openWorkbench);
+    connect(desk_, &OrderDeskPage::backRequested, this, [this]() {
+        if (historyFromSettlement_) {
+            showPage(settlement_);
+        } else {
+            openWorkbench();
+        }
+    });
     connect(desk_, &OrderDeskPage::switchConfirmed, this, &MainWindow::confirmSwitch);
     connect(desk_, &OrderDeskPage::switchCancelled, this, &MainWindow::cancelSwitch);
     connect(desk_, &OrderDeskPage::retrySaveRequested, this,
@@ -110,7 +115,7 @@ void MainWindow::loadAndStart() {
     if (!restored) {
         const int level = std::clamp(progress_.maxUnlockedLevel, 1,
                                      std::max(1, levelCount()));
-        startOrderInternal(level, OrderType::Normal, false, false);
+        startOrderInternal(level, false, false);
     }
 
     openWorkbench();
@@ -146,11 +151,11 @@ bool MainWindow::restoreRun(const RunSnapshot& run) {
     return true;
 }
 
-void MainWindow::startOrder(int level, OrderType type) {
-    startOrderInternal(level, type, true, true);
+void MainWindow::startOrder(int level) {
+    startOrderInternal(level, true, true);
 }
 
-void MainWindow::startOrderInternal(int level, OrderType type, bool show, bool save) {
+void MainWindow::startOrderInternal(int level, bool show, bool save) {
     if (level < 1 || level > levelCount()) {
         desk_->setMessage(QStringLiteral("没有第 %1 关，游戏只有三关。").arg(level), true);
         return;
@@ -160,7 +165,7 @@ void MainWindow::startOrderInternal(int level, OrderType type, bool show, bool s
             QStringLiteral("第 %1 关尚未开放，请先完成上一关的交货。").arg(level), true);
         return;
     }
-    const std::optional<Puzzle> puzzle = makePuzzle(level, type);
+    const std::optional<Puzzle> puzzle = makePuzzle(level, OrderType::Normal);
     if (!puzzle) {
         desk_->setMessage(QStringLiteral("这个订单暂时无法接取。"), true);
         return;
@@ -174,8 +179,7 @@ void MainWindow::startOrderInternal(int level, OrderType type, bool show, bool s
     desk_->hideSwitchPrompt();
     desk_->setMessage(QString());
 
-    session_ = std::make_unique<SortingSession>(*puzzle, defaultChallenges(level, type),
-                                                clock_);
+    session_ = std::make_unique<SortingSession>(*puzzle, ChallengeOptions{}, clock_);
     sorting_->setSession(session_.get());
     applyLoadout();
     sorting_->refresh();
@@ -193,7 +197,7 @@ void MainWindow::openWorkbench() {
         // workbench again starts the highest open order from its initial board.
         const int level = std::clamp(progress_.maxUnlockedLevel, 1,
                                      std::max(1, levelCount()));
-        startOrderInternal(level, OrderType::Normal, false, false);
+        startOrderInternal(level, false, false);
     }
     if (session_ == nullptr) {
         return;
@@ -211,17 +215,16 @@ void MainWindow::showHistory() {
     if (pendingDelivery_) {
         return;
     }
+    historyFromSettlement_ = stack_->currentWidget() == settlement_;
+    desk_->setBackToSettlement(historyFromSettlement_);
     if (hasUnfinishedRun()) {
         session_->pauseClock();
         autoSaveRun();
     }
     desk_->setProgress(progress_);
-    if (session_ != nullptr) {
-        desk_->setCurrentRun(hasUnfinishedRun(), session_->puzzle().level,
-                             session_->puzzle().type, session_->isSolved());
-    } else {
-        desk_->setCurrentRun(false, 0, OrderType::Normal, false);
-    }
+    const bool hasRun = hasUnfinishedRun();
+    desk_->setCurrentRun(hasRun ? session_->puzzle().level : 0,
+                         hasRun && session_->isSolved());
     desk_->hideSwitchPrompt();
     desk_->setMessage(QString());
     pendingAccept_.reset();
@@ -258,30 +261,30 @@ QString MainWindow::currentPageName() const {
     return stack_->currentWidget()->objectName();
 }
 
-void MainWindow::handleAccept(int level, OrderType type) {
+void MainWindow::handleAccept(int level) {
     if (hasUnfinishedRun()) {
         const Puzzle& current = session_->puzzle();
-        if (current.level == level && current.type == type) {
+        if (current.level == level) {
             openWorkbench();
             return;
         }
-        pendingAccept_ = PendingAccept{level, type};
+        pendingAccept_ = level;
         desk_->showSwitchPrompt(
-            QStringLiteral("第 %1 关 · %2").arg(level).arg(orderTypeName(type)));
+            QStringLiteral("第 %1 关 · %2").arg(level).arg(levelTitle(level)));
         desk_->setMessage(QString());
         return;
     }
-    startOrderInternal(level, type, true, true);
+    startOrder(level);
 }
 
 void MainWindow::confirmSwitch() {
     if (!pendingAccept_) {
         return;
     }
-    const PendingAccept pending = *pendingAccept_;
+    const int level = *pendingAccept_;
     pendingAccept_.reset();
     desk_->hideSwitchPrompt();
-    startOrderInternal(pending.level, pending.type, true, true);
+    startOrder(level);
 }
 
 void MainWindow::cancelSwitch() {
@@ -379,13 +382,7 @@ void MainWindow::handleNextOrder() {
         return;
     }
     const int level = session_->puzzle().level;
-    const OrderType type = session_->puzzle().type;
-    if (level < levelCount()) {
-        startOrderInternal(level + 1, OrderType::Normal, true, true);
-    } else {
-        // There is no fourth level: finish by replaying the third order.
-        startOrderInternal(levelCount(), type, true, true);
-    }
+    startOrder(std::min(level + 1, levelCount()));
 }
 
 void MainWindow::handleRetrySave() {

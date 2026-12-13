@@ -300,6 +300,13 @@ void ShopPage::buildUi() {
         makeBurstPreview(this, "textPreviewWidget", FireworkShape::Text,
                          Color::Red, QStringLiteral("新年"), false),
         QStringLiteral("Text"), QStringLiteral("previewTextButton"), true);
+    FireworksWidget* starPreview = star.burstPreview;
+    connect(starPreview, &FireworksWidget::sequenceFinished, starPreview,
+            [starPreview, sample = starPreview->arrangement()]() {
+                starPreview->showStatic(sample);
+            });
+    connect(text.burstPreview, &FireworksWidget::sequenceFinished, this,
+            &ShopPage::updateTextPreview);
 
     auto& wrapper = addCard(
         kWrapperItemId, QStringLiteral("红金筒纸"),
