@@ -41,10 +41,19 @@ jobs:
             status=$?
           fi
           if [[ -f build/Testing/Temporary/LastTest.log ]]; then
-            awk '/^FAIL!|^Test Failed\.|^.+\*\*\*Exception/ {
+            awk '{
               sub(/\r$/, "")
-              gsub(/%/, "%25")
-              print "::error::" $0
+            }
+            /^[0-9]+\/[0-9]+ Test:/ { test = $0; output = ""; next }
+            /^Test Failed\./ {
+              message = test "\n" output
+              gsub(/%/, "%25", message)
+              gsub(/\n/, "%0A", message)
+              print "::error::" message
+              next
+            }
+            test && !/^(PASS|QWARN|QDEBUG|QINFO)/ && length(output) < 8000 {
+              output = output $0 "\n"
             }' build/Testing/Temporary/LastTest.log
           fi
           exit "$status"
