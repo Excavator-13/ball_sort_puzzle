@@ -116,5 +116,5 @@
 - Repair guidance: 在 `windows-build.yml` 的 `setup-msys2` 步骤补 `release: <一个可用的 YYYY-MM-DD>`，并跑一次工作流确认成功；若确无可用快照标识，应回到规划侧把该决策改为「不固定」并记录理由，而不是留一条未落实的约束
 - Acceptance checks: 工作流文件中出现 `release:` 且一次运行 success；或 design 已明确改为不固定并给出理由
 - Repair status: pending
-- Repair notes: —
+- Repair notes: **尝试修复后受阻，需要规划侧决定，未标记为已修复。** 按 guidance 在 `windows-build.yml` 的 `setup-msys2` 增加 `release: "2026-11-20"`（run 5 报 `TypeError: Input does not meet YAML 1.2 "Core Schema" specification: release`；加引号后 run 6 同样报错）。进一步核查该 action 的 `action.yml` 与 README 后确认：`release` 是**布尔输入**（`description: 'Retrieve and extract base installation from upstream GitHub Releases'`，`default: true`），语义为「是否下载最新安装器发布版」，**不存在接受 YYYY-MM-DD 的快照日期输入**；`setup-msys2@v2` 的全部输入中也没有可用于固定 MSYS2 快照或包版本的项（`msystem`/`path-type`/`update`/`install`/`pacboy`/`release`/`location`/`platform-check-severity`/`cache`/`suppress-deprecation-warnings`）。因此 finding 的 Expected 中「`msys2/setup-msys2` 支持的快照日期输入」与工具实际能力不符，该修复目标在当前 action 下不可达。已撤销无效输入，恢复 run 4 时已验证通过的配置。建议路径：由 planning 侧（update-change）把 design 中「CI 若加入，固定安装版本而非始终取最新」改为「不固定快照并说明理由」，或另行决定自建固定仓库等高成本方案。见本字段后的结论说明。
 - Reverification notes: 2026-12-08 首次验收发现。属可复现性加固项，不影响当前构建与测试通过
