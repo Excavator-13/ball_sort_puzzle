@@ -137,6 +137,7 @@ void PersistenceTest::savedJsonIsVersioned() {
     QCOMPARE(run.value(QStringLiteral("moves")).toArray().size(), 2);
     QCOMPARE(run.value(QStringLiteral("tubeShapes")).toArray().size(), 1);
 
+    file.close();
     QVERIFY(store.save(SaveData{richProgress(), std::nullopt}));
     QFile cleared(store.filePath());
     QVERIFY(cleared.open(QIODevice::ReadOnly));
@@ -235,8 +236,7 @@ void PersistenceTest::failedLegacyBackupPreservesOriginalUntilRetry() {
     QVERIFY(legacy.migratedFromV1);
     const SaveData migrated{legacy.state, std::nullopt};
     const QString backupPath = store.backupFilePath();
-    QVERIFY(QFile::link(dir.filePath(QStringLiteral("nonexistent-directory/backup")),
-                        backupPath));
+    QVERIFY(QDir().mkdir(backupPath));
 
     QString error;
     QVERIFY(!store.save(migrated, &error));
@@ -246,7 +246,7 @@ void PersistenceTest::failedLegacyBackupPreservesOriginalUntilRetry() {
     original.close();
     QVERIFY(store.load().migratedFromV1);
 
-    QVERIFY(QFile::remove(backupPath));
+    QVERIFY(QDir().rmdir(backupPath));
     QVERIFY2(store.save(migrated, &error), qPrintable(error));
     QFile backup(backupPath);
     QVERIFY(backup.open(QIODevice::ReadOnly));

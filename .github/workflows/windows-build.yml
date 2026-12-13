@@ -1,0 +1,67 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-qt6-base
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: |
+          if ctest --test-dir build --output-on-failure; then
+            exit 0
+          else
+            status=$?
+          fi
+          if [[ -f build/Testing/Temporary/LastTest.log ]]; then
+            awk '{
+              sub(/\r$/, "")
+            }
+            /^[0-9]+\/[0-9]+ Test:/ { test = $0; output = ""; next }
+            /^Test Failed\./ {
+              message = test "\n" output
+              gsub(/%/, "%25", message)
+              gsub(/\n/, "%0A", message)
+              print "::error::" message
+              next
+            }
+            test && !/^(PASS|QWARN|QDEBUG|QINFO)/ && length(output) < 8000 {
+              output = output $0 "\n"
+            }' build/Testing/Temporary/LastTest.log
+          fi
+          exit "$status"
+
+      - name: Upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-output
+          path: build/screenshots
+          if-no-files-found: ignore

@@ -1,6 +1,6 @@
 # 分拣小店 · 烟花铺（Fireworks Shop Demo）
 
-一个可独立试玩的 macOS 桌面 Demo：打开即进入工作台，接固定订单、把彩球分拣成烟花，按完成顺序编排整场演出，用收入购买六件外观，并在下一单看见变化。
+一个可独立试玩的桌面 Demo（macOS / Windows）：打开即进入工作台，接固定订单、把彩球分拣成烟花，按完成顺序编排整场演出，用收入购买六件外观，并在下一单看见变化。
 
 - C++17 + Qt 6 Widgets + CMake
 - 标准 C++ 游戏规则与 Qt 界面分离
@@ -11,6 +11,8 @@
 
 ## 环境要求
 
+### macOS
+
 - macOS 13 或更新版本（本机验证：macOS 27.2.1 / Apple Silicon）
 - Xcode Command Line Tools（`xcode-select --install`）
 - CMake ≥ 3.21
@@ -20,7 +22,25 @@
 brew install cmake qt
 ```
 
+### Windows
+
+- Windows 10 或更新版本
+- [MSYS2](https://www.msys2.org/) 的 **UCRT64** 环境
+- MinGW-w64 GCC、CMake ≥ 3.21、Ninja、Qt ≥ 6.5
+
+先在 UCRT64 终端中更新系统，再安装依赖。如果升级时提示关闭终端，重开 UCRT64 终端并再次执行 `pacman -Syu`。
+
+```bash
+pacman -Syu
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc \
+                   mingw-w64-ucrt-x86_64-cmake \
+                   mingw-w64-ucrt-x86_64-ninja \
+                   mingw-w64-ucrt-x86_64-qt6-base
+```
+
 ## 构建与运行
+
+### macOS
 
 ```bash
 # 在仓库根目录
@@ -34,11 +54,27 @@ open build/fireworks_shop.app
 # ./build/fireworks_shop.app/Contents/MacOS/fireworks_shop
 ```
 
+### Windows
+
+在 MSYS2 UCRT64 终端进入仓库根目录后执行。
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/fireworks_shop.exe
+```
+
+如需在终端外启动，可将 `C:\msys64\ucrt64\bin` 加到 PATH。分发给未安装 MSYS2 的机器时，可运行 `windeployqt --release build/fireworks_shop.exe` 部署 Qt 依赖，再连同依赖一起分发。
+
 启动后直接进入工作台。新档显示第一关和 `¥0` 余额，有存档时优先续玩，否则进入最高已开放关卡。订单台改作「历史订单」入口。
 
-存档放在 `fireworks_shop.app` 旁边的 `fireworks-save/` 目录，按上面的命令构建时路径为 `build/fireworks-save/progress.json`。在同一个 `build/` 里重新编译会保留进度，删除整个 `build/` 后重建会从新档开始。
+存档放在 `fireworks_shop.app` 或 `fireworks_shop.exe` 旁边的 `fireworks-save/` 目录，按上面的命令构建时两个平台的路径均为 `build/fireworks-save/progress.json`。在同一个 `build/` 里重新编译会保留进度，删除整个 `build/` 后重建会从新档开始。
+
+如果运行过旧版 Windows 构建，可以先退出应用，将 `%APPDATA%\FireworksShop\FireworksShopDemo\progress.json` 复制到 `build/fireworks-save/progress.json`，再启动新版。新版首次写入时会迁移 v1 存档并保留备份。
 
 ## 运行测试
+
+两个平台使用同一条命令。Windows 下请在 MSYS2 UCRT64 终端执行。
 
 ```bash
 ctest --test-dir build --output-on-failure
@@ -52,12 +88,18 @@ CTest 包含三组测试：
 | `progress_save` | v2 存档往返（含局内进度）、v1 迁移与备份、损坏存档、非法局内进度丢弃、写入失败与重试、失败不破坏旧档 |
 | `ui_walkthrough` | 真实 Qt 控件上的工作台首页、历史切关确认、放弃确认、限时挑战与商城暂停、超时、双挑战结算、逐筒选形与混合燃放、重看不加钱、连点与失败重试只结算一次、商城预览 / 试放 / 文字定制、六件装备切换、自动保存失败重试、重启续玩、三关无第四关、参考走法的限时校准 |
 
-`ui_walkthrough` 默认使用 offscreen 平台，不弹出窗口；需要在本机真实 Cocoa 窗口中重放并生成截图时：
+`ui_walkthrough` 默认使用 offscreen 平台。要在本机窗口中重放并生成截图，请使用对应平台的命令。
 
 ```bash
+# macOS
 QT_QPA_PLATFORM=cocoa \
 FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
 ./build/tests/test_ui
+
+# Windows（MSYS2 UCRT64）
+QT_QPA_PLATFORM=windows \
+FIREWORKS_SCREENSHOTS="$PWD/build/windows-screenshots" \
+./build/test_ui.exe
 ```
 
 截图会写入 `build/screenshots`（CTest）或上面指定的目录，可用于核对演示状态。
@@ -104,7 +146,7 @@ FIREWORKS_SCREENSHOTS="$PWD/build/cocoa-screenshots" \
 
 ### 0. 准备新档
 
-已有进度时，先退出应用并将 `build/fireworks-save/` 移到别处，再运行 `open build/fireworks_shop.app`。工作台应显示第一关、余额 `¥0`，挑战可勾选但尚未锁定。
+已有进度时，先退出应用并将 `build/fireworks-save/` 移到别处，再按「构建与运行」中的命令启动。工作台应显示第一关、余额 `¥0`，挑战可勾选但尚未锁定。
 
 ### 1. 第一关：两发烟花与第一笔收入
 
@@ -231,12 +273,14 @@ openspec/changes/complete-fireworks-workbench/   # 本次变更的提案、设�
 
 ## 常见问题
 
-**CMake 找不到 Qt**：确认 `brew --prefix qt` 正常，并显式传入 `-DCMAKE_PREFIX_PATH`。
+**CMake 找不到 Qt**。macOS 上确认 `brew --prefix qt` 正常，并显式传入 `-DCMAKE_PREFIX_PATH`。Windows 上确认在 UCRT64 终端运行且已安装 `mingw-w64-ucrt-x86_64-qt6-base`。
+
+**Windows 上 CMake 启动后立即退出，返回码为 127**。检查 MSYS2 是否完成 `pacman -Syu`，并按上面的命令安装 UCRT64 依赖。
 
 **想从头演示**：退出应用后移走 `build/fireworks-save/`，或删除整个 `build/` 后重新构建。
 
-**无图形环境运行测试**：`ctest` 已为 UI 测试设置 `QT_QPA_PLATFORM=offscreen`。真实窗口重放使用 `QT_QPA_PLATFORM=cocoa`。
+**无图形环境运行测试**。 `ctest` 已为 UI 测试设置 `QT_QPA_PLATFORM=offscreen`。真实窗口重放见「运行测试」。
 
-**应用窗口没有出现**：直接从终端运行 `./build/fireworks_shop.app/Contents/MacOS/fireworks_shop` 查看 Qt 错误输出；确认 Homebrew Qt 与构建时的 `CMAKE_PREFIX_PATH` 一致。
+**应用窗口没有出现**。从终端直接运行可执行文件查看 Qt 错误输出。macOS 上确认 Homebrew Qt 与构建时使用的版本一致，Windows 上确认 UCRT64 运行时依赖可用。
 
 **限时看起来太紧 / 太松**：参考走法实测远低于时限，若首次试玩者普遍超时，按上面的「限时校准记录」调整 `challengeTimeLimitSeconds` 后重跑测试。
