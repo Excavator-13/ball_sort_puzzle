@@ -48,7 +48,7 @@
 ## Risks / Trade-offs
 
 - [本机没有 macOS 环境，无法验证 macOS 侧未回归] → 改动的 `if(APPLE)` 与字体回退在 macOS 上等价于原行为；请 macOS 成员按原命令重新构建一次，或由可选 CI 的 macOS 任务验证。
-- [MSYS2 为滚动发行版，Qt 小版本升级可能改变字体度量或平台插件行为] → 文档记录实测通过的版本组合；CI 若加入，固定安装版本而非始终取最新。
+- [MSYS2 为滚动发行版，Qt 小版本升级可能改变字体度量或平台插件行为] → 文档记录实测通过的版本组合；**CI 不固定 MSYS2 快照**：`msys2/setup-msys2@v2` 的 `release` 输入是布尔开关（控制是否下载最新安装器发布版），其全部输入（`msystem`、`path-type`、`update`、`install`、`pacboy`、`release`、`location`、`platform-check-severity`、`cache`、`suppress-deprecation-warnings`）中没有任何一项可固定快照或包版本，已核对该 action 的 `action.yml` 与 README；传入日期会因输入类型不符在读取时抛 `YAML 1.2 Core Schema` 错误。因此改用 `cache: true` 缩短耗时，并以每次运行的全量构建与三组测试作为回归闸门——版本漂移若改变行为会在 CI 直接失败，而不是靠冻结版本预防。若日后需要更强的可复现性，另开变更评估自建固定仓库或自托管运行器。
 - [MinGW 构建的程序在未安装 MSYS2 的机器上无法直接运行] → 文档明确分发时使用依赖库部署步骤，并说明其适用场景。
 - [`ucrt64\bin` 位于系统 PATH 是当前机器能直接双击运行的隐式条件] → 文档显式写出该条件，不把“能直接双击”当作默认成立。
 - [全局 PATH 中存在 `ucrt64\bin` 会造成与其他工具链同名程序、同名动态库混用的风险] → 属于机器级配置，不在仓库范围内；文档只提示存在该影响，不擅自修改机器环境。
