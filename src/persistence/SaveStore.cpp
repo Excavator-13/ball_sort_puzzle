@@ -102,6 +102,8 @@ bool parseProgress(const QJsonObject& object, ProgressState* state,
         object.value(QStringLiteral("finalLevelCompleted")).toBool();
     parsed.ownedItems = std::move(owned);
     parsed.equippedItems = std::move(equipped);
+    parsed.letterText = object.value(QStringLiteral("letterText")).toString().toStdString();
+    if (validateCustomText(parsed.letterText) != TextValidation::Ok) parsed.letterText.clear();
     parsed.customText = customText.toStdString();
     if (validateCustomText(parsed.customText) != TextValidation::Ok) {
         parsed.customText.clear();
@@ -292,6 +294,7 @@ QJsonObject progressToJson(const ProgressState& state) {
         equipped.append(QString::fromStdString(id));
     }
     object.insert(QStringLiteral("equippedItems"), equipped);
+    object.insert(QStringLiteral("letterText"), QString::fromStdString(state.letterText));
     object.insert(QStringLiteral("customText"),
                   QString::fromStdString(state.customText));
     return object;
@@ -357,7 +360,7 @@ bool SaveStore::backupLegacyIfNeeded(QString* error) {
     const QJsonDocument document = QJsonDocument::fromJson(legacyBytes);
     const int version =
         document.object().value(QStringLiteral("version")).toInt(-1);
-    if (version != 1 && version != 2) {
+    if (version != 1 && version != 2 && version != 3) {
         return true;
     }
 
@@ -415,7 +418,7 @@ SaveLoadResult SaveStore::load() const {
         return result;
     }
     const int version = versionValue.toInt(-1);
-    if (version != 1 && version != 2 && version != kSaveVersion) {
+    if (version != 1 && version != 2 && version != 3 && version != kSaveVersion) {
         result.ok = false;
         result.error = QStringLiteral("存档版本不受支持");
         return result;
@@ -452,7 +455,7 @@ SaveLoadResult SaveStore::load() const {
     }
 
     int savedGeneratorVersion = kLevelGeneratorVersion;
-    if (version == kSaveVersion) {
+    if (version >= 3) {
         const QJsonValue generatorValue =
             root.value(QStringLiteral("generatorVersion"));
         if (!generatorValue.isUndefined() && !generatorValue.isNull()) {

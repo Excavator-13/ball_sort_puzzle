@@ -192,7 +192,7 @@ private slots:
     void equipmentCanBeUnequippedAndReequipped();
     void customTextValidation();
     void customTextPurchaseIsPermanent();
-    void allSixItemsCanBePurchasedEquippedAndRemoved();
+    void allItemsCanBePurchasedEquippedAndRemoved();
     void deliveryUnlocksLevelsAndCaps();
     void eightColorRoundTrip();
     void generatedOrderUsesDynamicEnds();
@@ -775,7 +775,7 @@ void CoreRulesTest::progressDefaultsAndPurchases() {
 }
 
 void CoreRulesTest::shopCatalogHasSixItemsAndScenes() {
-    QCOMPARE(static_cast<int>(shopItems().size()), 6);
+    QCOMPARE(static_cast<int>(shopItems().size()), 12);
     QCOMPARE(findShopItem(kLampItemId)->price, 30);
     QCOMPARE(findShopItem(kStarItemId)->price, 30);
     QCOMPARE(findShopItem(kWoodItemId)->price, 15);
@@ -849,6 +849,13 @@ void CoreRulesTest::customTextPurchaseIsPermanent() {
     QCOMPARE(bought.candidate.balance, 55);
     QVERIFY(ownsItem(bought.candidate, kTextItemId));
     QVERIFY(isEquipped(bought.candidate, kTextItemId));
+    auto funded = bought.candidate;
+    funded.balance = 45;
+    QVERIFY(!evaluatePurchase(funded, kLetterItemId, " ").ok());
+    auto letter = evaluatePurchase(funded, kLetterItemId, "花火");
+    QVERIFY(letter.ok());
+    QCOMPARE(letter.candidate.letterText, std::string("花火"));
+    QCOMPARE(letter.candidate.customText, std::string("新年"));
     QCOMPARE(bought.candidate.customText, std::string("新年"));
 
     const PurchaseEvaluation twice =
@@ -857,13 +864,13 @@ void CoreRulesTest::customTextPurchaseIsPermanent() {
     QCOMPARE(bought.candidate.customText, std::string("新年"));
 }
 
-void CoreRulesTest::allSixItemsCanBePurchasedEquippedAndRemoved() {
+void CoreRulesTest::allItemsCanBePurchasedEquippedAndRemoved() {
     ProgressState state = newProgress();
-    state.balance = 200;
+    state.balance = 400;
 
     int spent = 0;
     for (const ShopItem& item : shopItems()) {
-        const std::string text = item.id == kTextItemId ? std::string("新年")
+        const std::string text = item.category == Category::Text ? std::string("新年")
                                                         : std::string();
         const PurchaseEvaluation evaluation = evaluatePurchase(state, item.id, text);
         QVERIFY2(evaluation.ok(), item.id.c_str());
@@ -871,10 +878,13 @@ void CoreRulesTest::allSixItemsCanBePurchasedEquippedAndRemoved() {
         QVERIFY(ownsItem(evaluation.candidate, item.id));
         QVERIFY(isEquipped(evaluation.candidate, item.id));
         state = evaluation.candidate;
+        for (const auto& other : shopItems())
+            if (other.category == item.category && other.id != item.id)
+                QVERIFY(!isEquipped(state, other.id));
         spent += item.price;
     }
-    QCOMPARE(state.balance, 200 - spent);
-    QCOMPARE(static_cast<int>(state.ownedItems.size()), 6);
+    QCOMPARE(state.balance, 400 - spent);
+    QCOMPARE(static_cast<int>(state.ownedItems.size()), 12);
     QCOMPARE(static_cast<int>(state.equippedItems.size()), 6);
     QCOMPARE(state.customText, std::string("新年"));
 

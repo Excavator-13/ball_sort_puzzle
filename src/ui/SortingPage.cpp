@@ -6,7 +6,11 @@
 
 #include <QAbstractItemView>
 #include <QCheckBox>
-#include <QComboBox>
+#include "ui/FireworksWidget.h"
+#include <QRandomGenerator>
+#include <QPainter>
+#include <QCheckBox>
+#include <QShortcut>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -362,13 +366,16 @@ void SortingPage::setBalance(qint64 balance) {
 }
 
 void SortingPage::setLoadout(const Loadout& loadout) {
-    const bool same = loadout_.starOwned == loadout.starOwned &&
+    const bool same = loadout_.sakura == loadout.sakura && loadout_.letter == loadout.letter &&
+                      loadout_.sakuraEquipped == loadout.sakuraEquipped &&
+                      loadout_.letterFirst == loadout.letterFirst &&
+                      loadout_.letterText == loadout.letterText && loadout_.starOwned == loadout.starOwned &&
                       loadout_.starEquipped == loadout.starEquipped &&
                       loadout_.textOwned == loadout.textOwned &&
                       loadout_.customText == loadout.customText;
     loadout_ = loadout;
     if (!same) {
-        // Combo entries depend on owned shapes and on the default shape.
+        // Badges depend on owned shapes and on the default shape.
         configTubes_.clear();
         refresh();
     }
@@ -525,57 +532,139 @@ void SortingPage::updateShapeSelectors() {
 }
 
 void SortingPage::clearShapeSelectors() {
-    for (const auto& entry : shapeCombos_) {
+    for (const auto& entry : badges_) {
         delete entry.second;
     }
-    shapeCombos_.clear();
+    badges_.clear();
 }
 
 void SortingPage::rebuildShapeSelectors(const std::vector<int>& tubes) {
     clearShapeSelectors();
 
-    for (const int tube : tubes) {
-        auto* combo = new QComboBox(board_);
-        combo->setObjectName(QStringLiteral("shapeCombo%1").arg(tube));
-        const Color color = session_->tubes()[static_cast<std::size_t>(tube)].front();
-        combo->setAccessibleName(QStringLiteral("%1烟花形状").arg(colorNameZh(color)));
-        combo->setStyleSheet(
-            QStringLiteral("QComboBox { background:#241813; border:1px solid #805f43; "
-                           "border-radius:7px; padding:2px 18px 2px 6px; font-size:12px; }"
-                           "QComboBox::drop-down { width:18px; border:0; }"));
-        combo->addItem(shapeName(FireworkShape::Circle),
-                       static_cast<int>(FireworkShape::Circle));
-        if (loadout_.starOwned) {
-            combo->addItem(shapeName(FireworkShape::Star),
-                           static_cast<int>(FireworkShape::Star));
-        }
-        if (loadout_.textOwned) {
-            combo->addItem(QStringLiteral("文字 · %1").arg(loadout_.customText),
-                           static_cast<int>(FireworkShape::Text));
-        }
-        combo->view()->setMinimumWidth(combo->sizeHint().width());
-        const FireworkShape saved = session_->tubeShape(tube);
-        const FireworkShape resolved =
-            saved == FireworkShape::Default ? loadout_.defaultShape() : saved;
-        const int current = combo->findData(static_cast<int>(resolved));
-        if (current >= 0) {
-            combo->setCurrentIndex(current);
-        }
-        combo->setToolTip(combo->currentText());
-        connect(combo, &QComboBox::activated, this,
-                [this, tube, combo](int index) {
-                    combo->setToolTip(combo->itemText(index));
-                    const auto shape = static_cast<FireworkShape>(combo->itemData(index).toInt());
-                    if (session_->setTubeShape(tube, shape)) {
-                        emit runChanged();
-                    }
-                });
-        shapeCombos_[tube] = combo;
+    for (int tube : tubes) {
+        auto* badge = new QPushButton(board_);
+        badge->setObjectName(QString("shapeBadge%1").arg(tube));
+        badge->setStyleSheet("QPushButton {background:#171831;border:1px solid #cb985e;border-radius:8px;padding:0;} QPushButton:hover {border-color:#ffdf94;}");
+        badge->setCursor(Qt::PointingHandCursor);
+        connect(badge, &QPushButton::clicked, this, [this,tube] { openPalette(tube); });
+        badges_[tube] = badge;
+    }
+    refreshBadges();
+}
+
+namespace {
+class ChoiceButton : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+    std::function<void()> preview;
+    void enterEvent(QEnterEvent* event) override {
+        QPushButton::enterEvent(event);
+        preview();
+    }
+};
+
+QIcon thumbnail(const FireworkShot& shot) {
+    QPixmap image(120, 100);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    auto geometry = burstGeometry(shot, image.size(), false, .40);
+    const auto targets = buildTargets(shot, geometry);
+    paintBurst(painter, geometry, shot, targets, .48);
+    if (!shot.lettering()) {
+        painter.setPen(QPen(ballColor(shot.color).lighter(135), 5, Qt::SolidLine, Qt::RoundCap));
+        painter.drawPoints(targets.points);
+    }
+    return QIcon(image);
+}
+}
+
+void SortingPage::refreshBadges() {
+    for (auto [tube, badge] : badges_) {
+        auto shape = session_->tubeShape(tube);
+        if (shape == FireworkShape::Default) shape = loadout_.defaultShape();
+        FireworkShot shot{session_->tubes()[tube].front(), shape, {}};
+        if (shot.lettering()) shot.text = shape == FireworkShape::Letter ? loadout_.letterText : loadout_.customText;
+        badge->setIcon(thumbnail(shot));
+        badge->setIconSize(QSize(40,32));
+        badge->setToolTip(shapeName(shape) + " " + shot.text);
+        badge->setProperty("shape", int(shape));
     }
 }
 
+void SortingPage::openPalette(int tube) {
+    auto* badge = badges_.at(tube);
+    auto* panel = new QFrame(badge, Qt::Popup);
+    panel->setAttribute(Qt::WA_DeleteOnClose);
+    panel->setObjectName("shapePalette");
+    panel->setStyleSheet("QFrame#shapePalette {background:#231c29;border:1px solid #bb9563;} QPushButton:checked {border:2px solid #ffcb79;}");
+    auto* layout = new QVBoxLayout(panel);
+    auto* preview = new FireworksWidget(panel);
+    preview->setMinimumSize(340,165);
+    layout->addWidget(preview);
+    auto* all = new QCheckBox("全部应用", panel);
+    all->setObjectName("applyAll");
+    auto* grid = new QGridLayout;
+    layout->addLayout(grid);
+    std::vector<FireworkShape> choices{FireworkShape::Circle};
+    if (loadout_.starOwned) choices.push_back(FireworkShape::Star);
+    if (loadout_.sakura) choices.push_back(FireworkShape::Sakura);
+    if (loadout_.letter && loadout_.letterFirst) choices.push_back(FireworkShape::Letter);
+    if (loadout_.textOwned) choices.push_back(FireworkShape::Text);
+    if (loadout_.letter && !loadout_.letterFirst) choices.push_back(FireworkShape::Letter);
+    auto apply = [this, panel, all, tube, choices](FireworkShape shape, bool shuffle) {
+        for (int target : configTubes_) {
+            if (shuffle || all->isChecked() || target == tube)
+                session_->setTubeShape(target, shuffle ?
+                    choices[QRandomGenerator::global()->bounded(int(choices.size()))] : shape);
+        }
+        panel->close();
+        refreshBadges();
+        emit runChanged();
+    };
+    int index = 0;
+    for (auto shape : choices) {
+        FireworkShot shot{session_->tubes()[tube].front(), shape, {}};
+        if (shot.lettering()) shot.text = shape == FireworkShape::Letter ? loadout_.letterText : loadout_.customText;
+        auto* button = new ChoiceButton(shapeName(shape) + (shot.lettering() ? " · " + shot.text : QString()));
+        button->setObjectName(QString("choice%1").arg(int(shape)));
+        button->setIcon(thumbnail(shot));
+        button->setIconSize(QSize(38,32));
+        button->setCheckable(true);
+        button->setChecked(badge->property("shape").toInt() == int(shape));
+        if (button->isChecked()) preview->showStatic(ShowArrangement{{shot}});
+        button->preview = [preview,shot] { preview->playSingle(shot.color, shot.shape, shot.text); };
+        connect(button, &QPushButton::clicked, panel, [apply,shape] { apply(shape,false); });
+        grid->addWidget(button,index/2,index%2);
+        ++index;
+    }
+    auto* actions = new QHBoxLayout;
+    layout->addLayout(actions);
+    auto* follow = new QPushButton("跟随默认");
+    follow->setObjectName("followDefault");
+    actions->addWidget(follow);
+    connect(follow, &QPushButton::clicked, panel, [apply] { apply(FireworkShape::Default,false); });
+    if (session_->canDeliver()) {
+        actions->addWidget(all);
+        auto* random = new QPushButton("随机搭配");
+        random->setObjectName("shuffle");
+        actions->addWidget(random);
+        connect(random, &QPushButton::clicked, panel, [apply] { apply(FireworkShape::Circle,true); });
+    } else all->hide();
+    auto* cancel = new QPushButton("取消");
+    actions->addWidget(cancel);
+    connect(cancel, &QPushButton::clicked, panel, &QWidget::close);
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape), panel), &QShortcut::activated,
+            panel, &QWidget::close);
+    panel->adjustSize();
+    auto pos = window()->mapFromGlobal(badge->mapToGlobal(QPoint(0,badge->height())));
+    pos.setX(std::clamp(pos.x(),0,std::max(0,window()->width()-panel->width())));
+    pos.setY(std::clamp(pos.y(),0,std::max(0,window()->height()-panel->height())));
+    panel->move(window()->mapToGlobal(pos));
+    panel->show();
+}
+
 void SortingPage::positionShapeSelectors() {
-    for (const auto& [tube, combo] : shapeCombos_) {
+    for (const auto& [tube, combo] : badges_) {
         const QRect bounds = board_->shapeSelectorRect(tube);
         if (!bounds.isEmpty()) {
             combo->setGeometry(bounds);
@@ -654,6 +743,10 @@ void SortingPage::onTubeClicked(int index) {
         return;
     }
     if (session_->delivered()) {
+        return;
+    }
+    if (badges_.count(index)) {
+        openPalette(index);
         return;
     }
     const MoveResult result = session_->clickTube(index);

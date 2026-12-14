@@ -40,6 +40,8 @@ add_library(fireworks_ui STATIC
     src/ui/SettlementPage.cpp
     src/ui/MainWindow.cpp
 )
+qt_add_resources(fireworks_ui festival_art PREFIX "/" FILES
+    assets/lantern.png assets/workshop.png assets/paper.png assets/festival.png)
 target_link_libraries(fireworks_ui PUBLIC fireworks_core fireworks_persistence Qt6::Widgets)
 target_include_directories(fireworks_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 

@@ -8,7 +8,7 @@
 
 namespace fireworks {
 
-constexpr int kSaveVersion = 3;
+constexpr int kSaveVersion = 4;
 
 constexpr const char* kLampItemId = "workbench_lamp";
 constexpr const char* kStarItemId = "star_firework";
@@ -17,6 +17,15 @@ constexpr const char* kWrapperItemId = "red_gold_wrapper";
 constexpr const char* kLakeItemId = "lakeside_reflection";
 constexpr const char* kTextItemId = "custom_text_firework";
 
+constexpr const char* kLanternItemId = "festival_lantern";
+constexpr const char* kWorkshopItemId = "summer_workshop";
+constexpr const char* kPaperItemId = "sakura_paper";
+constexpr const char* kSakuraItemId = "sakura_firework";
+constexpr const char* kFestivalItemId = "festival_night";
+constexpr const char* kLetterItemId = "flower_letter";
+
+enum class Category { Lamp, Bench, Paper, Shape, Scene, Text };
+
 /// The part of the shop a cosmetic belongs to.
 enum class ShopScene { Shop, Craft, Show, Text };
 
@@ -24,9 +33,9 @@ struct ShopItem {
     std::string id;
     int price = 0;
     ShopScene scene = ShopScene::Shop;
+    Category category;
 };
 
-/// The six cosmetics: two pre-existing ones plus one per scene.
 const std::vector<ShopItem>& shopItems();
 const ShopItem* findShopItem(const std::string& id);
 bool isShapeItem(const std::string& id);
@@ -38,6 +47,7 @@ struct ProgressState {
     std::set<std::string> ownedItems;
     std::set<std::string> equippedItems;
     std::string customText;
+    std::string letterText;
     int maxUnlockedLevel = 1;
     bool finalLevelCompleted = false;
 

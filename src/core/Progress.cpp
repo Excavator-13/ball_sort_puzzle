@@ -28,7 +28,7 @@ bool ProgressState::operator==(const ProgressState& other) const {
     return version == other.version && balance == other.balance &&
            ownedItems == other.ownedItems &&
            equippedItems == other.equippedItems &&
-           customText == other.customText &&
+           letterText == other.letterText && customText == other.customText &&
            maxUnlockedLevel == other.maxUnlockedLevel &&
            finalLevelCompleted == other.finalLevelCompleted;
 }
@@ -43,12 +43,18 @@ ProgressState newProgress() {
 
 const std::vector<ShopItem>& shopItems() {
     static const std::vector<ShopItem> items = {
-        ShopItem{kLampItemId, 30, ShopScene::Shop},
-        ShopItem{kWoodItemId, 15, ShopScene::Shop},
-        ShopItem{kStarItemId, 30, ShopScene::Show},
-        ShopItem{kTextItemId, 45, ShopScene::Text},
-        ShopItem{kWrapperItemId, 15, ShopScene::Craft},
-        ShopItem{kLakeItemId, 45, ShopScene::Show},
+        ShopItem{kLampItemId, 30, ShopScene::Shop, Category::Lamp},
+        ShopItem{kLanternItemId, 30, ShopScene::Shop, Category::Lamp},
+        ShopItem{kWoodItemId, 15, ShopScene::Shop, Category::Bench},
+        ShopItem{kWorkshopItemId, 15, ShopScene::Shop, Category::Bench},
+        ShopItem{kStarItemId, 30, ShopScene::Show, Category::Shape},
+        ShopItem{kSakuraItemId, 30, ShopScene::Show, Category::Shape},
+        ShopItem{kTextItemId, 45, ShopScene::Text, Category::Text},
+        ShopItem{kLetterItemId, 45, ShopScene::Text, Category::Text},
+        ShopItem{kWrapperItemId, 15, ShopScene::Craft, Category::Paper},
+        ShopItem{kPaperItemId, 15, ShopScene::Craft, Category::Paper},
+        ShopItem{kLakeItemId, 45, ShopScene::Show, Category::Scene},
+        ShopItem{kFestivalItemId, 45, ShopScene::Show, Category::Scene},
     };
     return items;
 }
@@ -63,7 +69,7 @@ const ShopItem* findShopItem(const std::string& id) {
 }
 
 bool isShapeItem(const std::string& id) {
-    return id == kStarItemId || id == kTextItemId;
+    return id == kStarItemId || id == kTextItemId || id == kSakuraItemId || id == kLetterItemId;
 }
 
 bool isKnownItem(const std::string& id) { return findShopItem(id) != nullptr; }
@@ -84,6 +90,10 @@ bool equipItem(ProgressState& state, const std::string& id) {
     if (!isKnownItem(id) || !ownsItem(state, id)) {
         return false;
     }
+    const auto* item = findShopItem(id);
+    if (!item) return false;
+    for (const auto& other : shopItems())
+        if (other.category == item->category) state.equippedItems.erase(other.id);
     state.equippedItems.insert(id);
     return true;
 }
@@ -211,7 +221,7 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
         evaluation.error = PurchaseError::AlreadyOwned;
         return evaluation;
     }
-    if (itemId == kTextItemId && validateCustomText(customText) != TextValidation::Ok) {
+    if ((itemId == kTextItemId || itemId == kLetterItemId) && validateCustomText(customText) != TextValidation::Ok) {
         evaluation.error = PurchaseError::InvalidText;
         return evaluation;
     }
@@ -222,7 +232,8 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
 
     evaluation.candidate.balance -= item->price;
     evaluation.candidate.ownedItems.insert(itemId);
-    evaluation.candidate.equippedItems.insert(itemId);
+    equipItem(evaluation.candidate, itemId);
+    if (itemId == kLetterItemId) evaluation.candidate.letterText = customText;
     if (itemId == kTextItemId) {
         evaluation.candidate.customText = customText;
     }

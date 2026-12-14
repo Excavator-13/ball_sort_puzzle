@@ -44,7 +44,9 @@ void FireworksWidget::playArrangement(const ShowArrangement& arrangement,
         update();
         return;
     }
-    intervalMs_ = std::max(400, intervalMs);
+    for (int i = 0; i < int(arrangement_.shots.size()); ++i)
+        if (arrangement_.shots[i].startMs < 0)
+            arrangement_.shots[i].startMs = i * std::max(400, intervalMs);
     currentIndex_ = 0;
     nextBurst_ = 1;
     playing_ = true;
@@ -79,7 +81,7 @@ void FireworksWidget::playSingle(fireworks::Color color,
     FireworkShot shot;
     shot.color = color;
     shot.shape = shape;
-    shot.text = (shape == fireworks::FireworkShape::Text) ? text : QString();
+    shot.text = shot.lettering() ? text : QString();
     shot.x = 0.5;
     shot.y = lakeside ? 0.38 : 0.44;
     arrangement.shots.push_back(shot);
@@ -157,14 +159,14 @@ void FireworksWidget::tick() {
     const int count = static_cast<int>(arrangement_.shots.size());
 
     while (nextBurst_ < count &&
-           elapsed >= static_cast<qint64>(nextBurst_) * intervalMs_) {
+           elapsed >= arrangement_.shots[nextBurst_].startMs) {
         currentIndex_ = nextBurst_;
         emit burstStarted(nextBurst_,
                           arrangement_.shots[static_cast<std::size_t>(nextBurst_)].color);
         ++nextBurst_;
     }
 
-    const qint64 lastStart = static_cast<qint64>(count - 1) * intervalMs_;
+    const qint64 lastStart = arrangement_.shots.back().startMs;
     if (elapsed >= lastStart + kShotDurationMs) {
         stopPlayback();
         emit sequenceFinished();
@@ -177,7 +179,9 @@ void FireworksWidget::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     const QRectF canvas = QRectF(rect());
-    paintNightSky(painter, canvas);
+    if (arrangement_.festival)
+        painter.drawPixmap(rect(), QPixmap(":/assets/festival.png"));
+    else paintNightSky(painter, canvas);
 
     // The waterline only depends on the canvas and the lakeside flag.
     FireworkShot probe;
@@ -210,7 +214,7 @@ void FireworksWidget::paintEvent(QPaintEvent*) {
         if (static_) {
             progress = 0.55;
         } else {
-            const qint64 start = static_cast<qint64>(index) * intervalMs_;
+            const qint64 start = shot.startMs;
             const qint64 age = elapsed - start;
             if (age < 0 || age >= kShotDurationMs) {
                 continue;

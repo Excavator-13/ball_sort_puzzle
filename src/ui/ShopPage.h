@@ -31,7 +31,7 @@ public:
 
     /// Free trials; they never change ownership or equipment.
     void playStarPreview();
-    void playTextPreview();
+    void playTextPreview(const std::string& id);
     void resetPendingTextPurchase();
 
     const ProgressState& progress() const { return progress_; }
@@ -66,7 +66,7 @@ private:
     void refreshCard(CardState& card);
     void onBuyClicked(const std::string& id);
     QString itemName(const std::string& id) const;
-    QString draftText() const;
+    QString draftText(const std::string& id) const;
     void updateTextPreview();
     void positionOverlay(QFrame* panel);
 
@@ -80,7 +80,7 @@ private:
     QLabel* textPromptLabel_ = nullptr;
     QPushButton* textConfirmButton_ = nullptr;
     QPushButton* textCancelButton_ = nullptr;
-    std::string pendingText_;
+    std::string pendingText_, pendingId_;
 };
 
 }  // namespace ui

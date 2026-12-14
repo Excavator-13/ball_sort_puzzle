@@ -360,11 +360,11 @@ ShowArrangement MainWindow::buildArrangement() const {
             FireworkShape shape =
                 tube >= 0 ? session_->tubeShape(tube) : FireworkShape::Default;
             if (shape == FireworkShape::Default) {
-                shape = isEquipped(progress_, kStarItemId) ? FireworkShape::Star
+                shape = isEquipped(progress_, kSakuraItemId) ? FireworkShape::Sakura :
+                        isEquipped(progress_, kStarItemId) ? FireworkShape::Star
                                                            : FireworkShape::Circle;
             }
-            if (shape == FireworkShape::Text &&
-                !ownsItem(progress_, kTextItemId)) {
+            if (shape != FireworkShape::Circle && !ownsItem(progress_, shapeCode(shape))) {
                 shape = FireworkShape::Circle;
             }
             shapes.push_back(shape);
@@ -378,7 +378,8 @@ ShowArrangement MainWindow::buildArrangement() const {
     const unsigned int seed = QRandomGenerator::global()->generate();
     return planShow(session_ != nullptr ? session_->completionOrder()
                                         : std::vector<Color>(),
-                    shapes, text, lakeside, seed);
+                    shapes, text, lakeside, seed, QString::fromStdString(progress_.letterText),
+                    isEquipped(progress_, kFestivalItemId));
 }
 
 QString MainWindow::nextOrderLabel(int level) const {
@@ -463,6 +464,11 @@ void MainWindow::autoSaveRun() {
 void MainWindow::applyLoadout() {
     sorting_->setBalance(progress_.balance);
     SortingPage::Loadout loadout;
+    loadout.sakura = ownsItem(progress_, kSakuraItemId);
+    loadout.sakuraEquipped = isEquipped(progress_, kSakuraItemId);
+    loadout.letter = ownsItem(progress_, kLetterItemId);
+    loadout.letterFirst = isEquipped(progress_, kLetterItemId);
+    loadout.letterText = QString::fromStdString(progress_.letterText);
     loadout.starOwned = ownsItem(progress_, kStarItemId);
     loadout.starEquipped = isEquipped(progress_, kStarItemId);
     loadout.textOwned = ownsItem(progress_, kTextItemId);
@@ -470,6 +476,8 @@ void MainWindow::applyLoadout() {
     sorting_->setLoadout(loadout);
 
     SortingBoardWidget* board = sorting_->board();
+    board->setFestival(isEquipped(progress_, kLanternItemId), isEquipped(progress_, kWorkshopItemId),
+                       isEquipped(progress_, kPaperItemId));
     board->setLampOwned(isEquipped(progress_, kLampItemId));
     board->setWoodOwned(isEquipped(progress_, kWoodItemId));
     board->setRedGoldWrapper(isEquipped(progress_, kWrapperItemId));
@@ -512,7 +520,7 @@ void MainWindow::handlePurchase(const QString& itemId, const QString& customText
         return;
     }
 
-    if (itemId == QLatin1String(kTextItemId) && !hasDisplayableTextOutline(customText)) {
+    if ((itemId == QLatin1String(kTextItemId) || itemId == QLatin1String(kLetterItemId)) && !hasDisplayableTextOutline(customText)) {
         shop_->setMessage(
             QStringLiteral("文字烟花需要 1–6 个可显示的字，请修改后再购买。"), true);
         return;
@@ -545,8 +553,8 @@ void MainWindow::attemptPurchaseSave() {
 
     if (itemId == QLatin1String(kStarItemId)) {
         shop_->playStarPreview();
-    } else if (itemId == QLatin1String(kTextItemId)) {
-        shop_->playTextPreview();
+    } else if ((itemId == QLatin1String(kTextItemId) || itemId == QLatin1String(kLetterItemId))) {
+        shop_->playTextPreview(itemId.toStdString());
     }
 }
 

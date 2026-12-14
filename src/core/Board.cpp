@@ -1,4 +1,5 @@
 #include "core/Board.h"
+#include "core/Progress.h"
 
 #include "core/Levels.h"
 
@@ -94,9 +95,13 @@ const char* shapeCode(FireworkShape shape) {
         case FireworkShape::Circle:
             return "circle";
         case FireworkShape::Star:
-            return "star";
+            return kStarItemId;
         case FireworkShape::Text:
-            return "text";
+            return kTextItemId;
+        case FireworkShape::Sakura:
+            return kSakuraItemId;
+        case FireworkShape::Letter:
+            return kLetterItemId;
     }
     return "default";
 }
@@ -108,10 +113,12 @@ std::optional<FireworkShape> shapeFromCode(const std::string& code) {
     if (code == "circle") {
         return FireworkShape::Circle;
     }
-    if (code == "star") {
+    if (code == kLetterItemId) return FireworkShape::Letter;
+    if (code == kSakuraItemId) return FireworkShape::Sakura;
+    if (code == "star" || code == kStarItemId) {
         return FireworkShape::Star;
     }
-    if (code == "text") {
+    if (code == "text" || code == kTextItemId) {
         return FireworkShape::Text;
     }
     return std::nullopt;

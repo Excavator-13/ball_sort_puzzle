@@ -72,7 +72,6 @@ private:
 
     bool playing_ = false;
     bool static_ = false;
-    int intervalMs_ = 1050;
     int currentIndex_ = -1;
     int nextBurst_ = 0;
     qreal radiusFraction_ = 0.24;
