@@ -1,5 +1,7 @@
 #include "core/Board.h"
 
+#include "core/Levels.h"
+
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -16,6 +18,14 @@ char colorCode(Color color) {
             return 'B';
         case Color::Yellow:
             return 'Y';
+        case Color::Purple:
+            return 'P';
+        case Color::Orange:
+            return 'O';
+        case Color::Cyan:
+            return 'C';
+        case Color::Magenta:
+            return 'M';
         case Color::None:
             break;
     }
@@ -36,6 +46,18 @@ std::optional<Color> colorFromCode(char code) {
         case 'Y':
         case 'y':
             return Color::Yellow;
+        case 'P':
+        case 'p':
+            return Color::Purple;
+        case 'O':
+        case 'o':
+            return Color::Orange;
+        case 'C':
+        case 'c':
+            return Color::Cyan;
+        case 'M':
+        case 'm':
+            return Color::Magenta;
         default:
             return std::nullopt;
     }
@@ -51,6 +73,14 @@ const char* colorName(Color color) {
             return "blue";
         case Color::Yellow:
             return "yellow";
+        case Color::Purple:
+            return "purple";
+        case Color::Orange:
+            return "orange";
+        case Color::Cyan:
+            return "cyan";
+        case Color::Magenta:
+            return "magenta";
         case Color::None:
             break;
     }
@@ -323,20 +353,23 @@ OrderChallengeStatus SortingSession::orderChallengeStatus() const {
         return OrderChallengeStatus::Pending;
     }
 
-    if (order.front() != Color::Red) {
+    if (order.front() != puzzle_.orderFirstColor) {
         return OrderChallengeStatus::Conflict;
     }
 
-    const bool bluePlaced =
-        std::find(order.begin(), order.end(), Color::Blue) != order.end();
-    if (bluePlaced && static_cast<int>(order.size()) < puzzle_.colorCount) {
-        // Blue must be the final firework; making it early is already a
+    const bool lastPlaced =
+        std::find(order.begin(), order.end(), puzzle_.orderLastColor) !=
+        order.end();
+    if (lastPlaced && static_cast<int>(order.size()) < puzzle_.colorCount) {
+        // The required final colour must be the final firework; making it
+        // early is already a
         // conflict even if everything else is still unsorted.
         return OrderChallengeStatus::Conflict;
     }
 
     if (static_cast<int>(order.size()) >= puzzle_.colorCount) {
-        if (order.front() == Color::Red && order.back() == Color::Blue) {
+        if (order.front() == puzzle_.orderFirstColor &&
+            order.back() == puzzle_.orderLastColor) {
             return OrderChallengeStatus::Met;
         }
         return OrderChallengeStatus::Conflict;
@@ -349,13 +382,10 @@ bool SortingSession::canDeliver() const {
     return !delivered_ && isSolved();
 }
 
-std::optional<DeliveryResult> SortingSession::deliver() {
+std::optional<DeliveryResult> SortingSession::deliveryResult() const {
     if (!canDeliver()) {
         return std::nullopt;
     }
-    // Mark first: any repeated click during animation must not pay twice.
-    clock_.stop();
-    delivered_ = true;
     DeliveryResult result;
     result.baseReward = puzzle_.baseReward;
     result.timedChallenge = challenges_.timed;
@@ -364,6 +394,15 @@ std::optional<DeliveryResult> SortingSession::deliver() {
     result.orderedChallenge = challenges_.ordered;
     result.orderedMet = orderChallengeStatus() == OrderChallengeStatus::Met;
     result.orderTip = result.orderedMet ? puzzle_.challengeTip : 0;
+    return result;
+}
+
+std::optional<DeliveryResult> SortingSession::deliver() {
+    const auto result = deliveryResult();
+    if (result) {
+        clock_.stop();
+        delivered_ = true;
+    }
     return result;
 }
 
@@ -380,6 +419,17 @@ bool SortingSession::setChallenges(const ChallengeOptions& options) {
 }
 
 int SortingSession::timeLimitSeconds() const {
+    if (puzzle_.level > kFixedLevelCount && puzzle_.referenceSteps > 0) {
+        if (!challenges_.timed) {
+            return 0;
+        }
+        const long long steps = puzzle_.referenceSteps;
+        long long limit = std::max(90LL, steps * 6LL);
+        if (challenges_.ordered) {
+            limit += 30LL;
+        }
+        return static_cast<int>(std::min<long long>(limit, 1000000000LL));
+    }
     return challengeTimeLimitSeconds(puzzle_.level, challenges_);
 }
 

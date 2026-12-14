@@ -8,6 +8,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -19,6 +20,8 @@
 
 namespace ui {
 namespace {
+
+constexpr int kCompletionChipsPerRow = 5;
 
 void clearLayout(QLayout* layout) {
     while (QLayoutItem* item = layout->takeAt(0)) {
@@ -47,6 +50,7 @@ QLabel* makeLabel(const QString& text, const char* objectName = nullptr,
 
 QLabel* makeChip(Color color, int sequence) {
     auto* chip = new QLabel(QString::number(sequence));
+    chip->setObjectName(QStringLiteral("completionChip%1").arg(sequence));
     chip->setFixedSize(30, 30);
     chip->setAlignment(Qt::AlignCenter);
     chip->setToolTip(QStringLiteral("%1 · 第 %2 发").arg(colorNameZh(color)).arg(sequence));
@@ -224,9 +228,11 @@ void SortingPage::buildUi() {
 
     auto* chips = new QWidget();
     chips->setObjectName(QStringLiteral("completionChips"));
-    chipLayout_ = new QHBoxLayout(chips);
+    chipLayout_ = new QGridLayout(chips);
     chipLayout_->setContentsMargins(0, 0, 0, 0);
-    chipLayout_->setSpacing(5);
+    chipLayout_->setHorizontalSpacing(5);
+    chipLayout_->setVerticalSpacing(2);
+    chipLayout_->setAlignment(Qt::AlignLeft);
     completionLayout->addWidget(chips);
     info->addWidget(completionPanel_);
     info->addStretch(1);
@@ -348,7 +354,7 @@ void SortingPage::setSession(SortingSession* session) {
     refresh();
 }
 
-void SortingPage::setBalance(int balance) {
+void SortingPage::setBalance(qint64 balance) {
     balance_ = balance;
     if (balanceLabel_ != nullptr) {
         balanceLabel_->setText(money(balance_));
@@ -407,8 +413,11 @@ void SortingPage::refreshChallenges() {
     timedCheck_->setText(QStringLiteral("限时 %1 秒 · +%2")
                              .arg(limit)
                              .arg(money(puzzle.challengeTip)));
-    orderedCheck_->setText(QStringLiteral("红色第一、蓝色最后 · +%1")
-                               .arg(money(puzzle.challengeTip)));
+    orderedCheck_->setText(
+        QStringLiteral("%1第一、%2最后 · +%3")
+            .arg(colorNameZh(puzzle.orderFirstColor),
+                 colorNameZh(puzzle.orderLastColor),
+                 money(puzzle.challengeTip)));
     challengeLockLabel_->setVisible(!editable);
 }
 
@@ -459,9 +468,12 @@ void SortingPage::refreshOrderPanel() {
             break;
         case OrderChallengeStatus::Conflict:
             setChallengeStatus(orderStatus_, QStringLiteral("顺序冲突"), QStringLiteral("conflict"));
-            orderDetail_->setText(session_->completionOrder().front() != Color::Red
-                                      ? QStringLiteral("红色未排在第一发")
-                                      : QStringLiteral("蓝色提前完成"));
+            orderDetail_->setText(
+                session_->completionOrder().front() != session_->puzzle().orderFirstColor
+                    ? QStringLiteral("%1未排在第一发")
+                          .arg(colorNameZh(session_->puzzle().orderFirstColor))
+                    : QStringLiteral("%1提前完成")
+                          .arg(colorNameZh(session_->puzzle().orderLastColor)));
             break;
         default:
             setChallengeStatus(orderStatus_, QStringLiteral("待达成"), QStringLiteral("pending"));
@@ -473,15 +485,25 @@ void SortingPage::refreshCompletion() {
     const std::vector<Color>& order = session_->completionOrder();
     completionPanel_->setVisible(!order.empty());
     clearLayout(chipLayout_);
-    for (std::size_t index = 0; index < order.size(); ++index) {
-        chipLayout_->addWidget(makeChip(order[index], static_cast<int>(index) + 1));
-        if (index + 1 < order.size()) {
-            auto* arrow = makeLabel(QStringLiteral("→"));
+    for (int index = 0; index < static_cast<int>(order.size()); ++index) {
+        const bool returning = index >= kCompletionChipsPerRow;
+        const int row = returning ? 2 : 0;
+        const int position = returning ? 2 * kCompletionChipsPerRow - 1 - index
+                                       : index;
+        const int column = 2 * position;
+        if (index > 0) {
+            const bool turn = index == kCompletionChipsPerRow;
+            auto* arrow = makeLabel(
+                turn ? QStringLiteral("↓")
+                     : returning ? QStringLiteral("←") : QStringLiteral("→"));
             arrow->setStyleSheet(QStringLiteral("color:#7f6a5b;"));
-            chipLayout_->addWidget(arrow);
+            const int arrowColumn = turn ? column : column + (returning ? 1 : -1);
+            chipLayout_->addWidget(arrow, turn ? 1 : row, arrowColumn,
+                                   Qt::AlignCenter);
         }
+        chipLayout_->addWidget(makeChip(order[index], index + 1),
+                               row, column, Qt::AlignCenter);
     }
-    chipLayout_->addStretch(1);
 
     updateShapeSelectors();
 }
@@ -569,23 +591,16 @@ void SortingPage::refreshButtons() {
     abandonButton_->setEnabled(!session_->delivered());
     deliverButton_->setEnabled(session_->canDeliver());
 
-    const Puzzle& puzzle = session_->puzzle();
     if (session_->delivered()) {
         deliverButton_->setText(QStringLiteral("交货已登记"));
         return;
     }
-    if (!session_->isSolved()) {
+    const auto result = session_->deliveryResult();
+    if (!result) {
         deliverButton_->setText(QStringLiteral("交货"));
         return;
     }
-    int total = puzzle.baseReward;
-    if (session_->challenges().timed && !session_->timedOut()) {
-        total += puzzle.challengeTip;
-    }
-    if (session_->challenges().ordered && session_->orderChallengeMet()) {
-        total += puzzle.challengeTip;
-    }
-    deliverButton_->setText(QStringLiteral("交货 · 获得 %1").arg(money(total)));
+    deliverButton_->setText(QStringLiteral("交货 · 获得 %1").arg(money(result->total())));
 }
 
 void SortingPage::setMessage(const QString& text, bool error) {

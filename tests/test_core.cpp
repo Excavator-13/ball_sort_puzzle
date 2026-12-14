@@ -5,6 +5,9 @@
 
 #include <QtTest>
 
+#include <algorithm>
+#include <map>
+#include <numeric>
 #include <set>
 
 using namespace fireworks;
@@ -61,6 +64,95 @@ void expectColors(const std::vector<Color>& actual,
     }
 }
 
+Puzzle puzzleFromGenerated(const GeneratedLevelInfo& info) {
+    Puzzle puzzle;
+    puzzle.level = info.level;
+    puzzle.type = OrderType::Normal;
+    puzzle.initialTubes = info.initialTubes;
+    puzzle.baseReward = 30;
+    puzzle.challengeTip = kChallengeTip;
+    puzzle.colorCount = info.colorCount;
+    puzzle.offersOrderChallenge = true;
+    puzzle.orderFirstColor = info.firstColor;
+    puzzle.orderLastColor = info.lastColor;
+    puzzle.referenceSteps = info.referenceSteps;
+    return puzzle;
+}
+
+std::string localTubeSignature(const Tube& tube) {
+    std::map<Color, int> labels;
+    std::string result;
+    int next = 1;
+    for (Color color : tube) {
+        auto found = labels.find(color);
+        if (found == labels.end()) {
+            found = labels.emplace(color, next++).first;
+        }
+        result.push_back(static_cast<char>('0' + found->second));
+    }
+    return result;
+}
+
+std::string localBoardSignature(const std::vector<Tube>& tubes) {
+    std::vector<std::string> patterns;
+    for (const Tube& tube : tubes) {
+        patterns.push_back(localTubeSignature(tube));
+    }
+    std::sort(patterns.begin(), patterns.end());
+    std::string result;
+    for (const std::string& pattern : patterns) {
+        result += pattern;
+        result.push_back('/');
+    }
+    return result;
+}
+
+bool isColorAndTubePermutation(const std::vector<Tube>& first,
+                               const std::vector<Tube>& second,
+                               int colorCount) {
+    if (first.size() != second.size() ||
+        localBoardSignature(first) != localBoardSignature(second)) {
+        return false;
+    }
+    std::vector<Tube> sortedSecond = second;
+    std::sort(sortedSecond.begin(), sortedSecond.end());
+    std::vector<int> permutation(static_cast<std::size_t>(colorCount));
+    std::iota(permutation.begin(), permutation.end(), 0);
+    do {
+        std::vector<Tube> mapped;
+        mapped.reserve(first.size());
+        for (const Tube& tube : first) {
+            Tube converted;
+            for (Color color : tube) {
+                converted.push_back(static_cast<Color>(
+                    permutation[static_cast<std::size_t>(static_cast<int>(color))]));
+            }
+            mapped.push_back(converted);
+        }
+        std::sort(mapped.begin(), mapped.end());
+        if (mapped == sortedSecond) {
+            return true;
+        }
+    } while (std::next_permutation(permutation.begin(), permutation.end()));
+    return false;
+}
+
+int stageStartFor(int level) {
+    if (level <= 10) {
+        return 4;
+    }
+    if (level <= 20) {
+        return 11;
+    }
+    if (level <= 30) {
+        return 21;
+    }
+    if (level <= 40) {
+        return 31;
+    }
+    return 41 + ((level - 41) / 5) * 5;
+}
+
 }  // namespace
 
 class CoreRulesTest : public QObject {
@@ -102,6 +194,12 @@ private slots:
     void customTextPurchaseIsPermanent();
     void allSixItemsCanBePurchasedEquippedAndRemoved();
     void deliveryUnlocksLevelsAndCaps();
+    void eightColorRoundTrip();
+    void generatedOrderUsesDynamicEnds();
+    void generatedLevelsSolveNormallyAndOrdered();
+    void generatedFallbackAndSignatureSamples();
+    void generatedDifficultyStatsAndTimeLimits();
+    void deliveryContinuesBeyondFixedLevels();
 };
 
 void CoreRulesTest::selectingAndDeselecting() {
@@ -348,7 +446,8 @@ void CoreRulesTest::levelThreeOrdersShareTheSameBoard() {
 }
 
 void CoreRulesTest::levelCatalogIsValid() {
-    QCOMPARE(levelCount(), 3);
+    QCOMPARE(levelCount(), kMaxLevel);
+    QCOMPARE(static_cast<int>(levelDefinitions().size()), kFixedLevelCount);
     for (const LevelDefinition& level : levelDefinitions()) {
         QVERIFY(level.index >= 1);
         QCOMPARE(static_cast<int>(level.tubePatterns.size()), level.index <= 2 ? level.index + 2 : 6);
@@ -361,11 +460,14 @@ void CoreRulesTest::levelCatalogIsValid() {
             QVERIFY(makePuzzle(level.index, OrderType::Preference).has_value());
         }
     }
-    QVERIFY(!makePuzzle(4, OrderType::Normal).has_value());
+    QVERIFY(findLevel(4) == nullptr);
+    QVERIFY(makePuzzle(4, OrderType::Normal).has_value());
+    QVERIFY(makePuzzle(4, OrderType::Preference).has_value());
     QVERIFY(!makePuzzle(0, OrderType::Normal).has_value());
     QVERIFY(!parseTubePattern("RRRRR").has_value());
     QVERIFY(!parseTubePattern("RX").has_value());
     QVERIFY(parseTubePattern("-")->empty());
+    QVERIFY(parseTubePattern("POCM")->size() == 4);
 }
 
 void CoreRulesTest::challengeDefaultsAndAvailability() {
@@ -636,6 +738,14 @@ void CoreRulesTest::challengeTimeLimits() {
     QCOMPARE(challengeTimeLimitSeconds(3, ChallengeOptions{true, false}), 90);
     QCOMPARE(challengeTimeLimitSeconds(3, ChallengeOptions{true, true}), 120);
     QCOMPARE(challengeTimeLimitSeconds(3, ChallengeOptions{false, true}), 0);
+
+    const std::optional<GeneratedLevelInfo> generated =
+        generatedLevelInfo(4);
+    QVERIFY(generated.has_value());
+    const int timed = std::max(90, generated->referenceSteps * 6);
+    QCOMPARE(challengeTimeLimitSeconds(4, ChallengeOptions{true, false}), timed);
+    QCOMPARE(challengeTimeLimitSeconds(4, ChallengeOptions{true, true}), timed + 30);
+    QCOMPARE(challengeTimeLimitSeconds(4, ChallengeOptions{false, true}), 0);
 }
 
 void CoreRulesTest::progressDefaultsAndPurchases() {
@@ -779,10 +889,10 @@ void CoreRulesTest::allSixItemsCanBePurchasedEquippedAndRemoved() {
 
 void CoreRulesTest::deliveryUnlocksLevelsAndCaps() {
     ProgressState state = newProgress();
-    state = applyDelivery(state, 1, 30, 3);
+    state = applyDelivery(state, 1, 30, 3).value();
     QCOMPARE(state.balance, 30);
     QCOMPARE(state.maxUnlockedLevel, 2);
-    state = applyDelivery(state, 2, 30, 3);
+    state = applyDelivery(state, 2, 30, 3).value();
     QCOMPARE(state.balance, 60);
     QCOMPARE(state.maxUnlockedLevel, 3);
 
@@ -793,12 +903,349 @@ void CoreRulesTest::deliveryUnlocksLevelsAndCaps() {
     QVERIFY(star.ok());
     QCOMPARE(star.candidate.balance, 40);
 
-    state = applyDelivery(state, 3, 50, 3);
+    state = applyDelivery(state, 3, 50, 3).value();
     QCOMPARE(state.balance, 150);
     QCOMPARE(state.maxUnlockedLevel, 3);
-    state = applyDelivery(state, 3, 50, 3);
+    state = applyDelivery(state, 3, 50, 3).value();
     QCOMPARE(state.balance, 200);
     QCOMPARE(state.maxUnlockedLevel, 3);
+}
+
+void CoreRulesTest::eightColorRoundTrip() {
+    std::set<char> codes;
+    std::set<std::string> names;
+    for (int index = 0; index < kPlayableColorCount; ++index) {
+        const Color color = static_cast<Color>(index);
+        QVERIFY(isPlayableColor(color));
+        const char code = colorCode(color);
+        QVERIFY(code != '-');
+        codes.insert(code);
+        const std::optional<Color> upper = colorFromCode(code);
+        QVERIFY(upper.has_value());
+        QCOMPARE(*upper, color);
+        const char lower = static_cast<char>(
+            code >= 'A' && code <= 'Z' ? code - 'A' + 'a' : code);
+        const std::optional<Color> fromLower = colorFromCode(lower);
+        QVERIFY(fromLower.has_value());
+        QCOMPARE(*fromLower, color);
+        const std::string name = colorName(color);
+        QVERIFY(!name.empty());
+        QVERIFY(name != "none");
+        names.insert(name);
+    }
+    QCOMPARE(static_cast<int>(codes.size()), kPlayableColorCount);
+    QCOMPARE(static_cast<int>(names.size()), kPlayableColorCount);
+    QVERIFY(!colorFromCode('-').has_value());
+    QVERIFY(!colorFromCode('X').has_value());
+}
+
+void CoreRulesTest::generatedOrderUsesDynamicEnds() {
+    const std::optional<GeneratedLevelInfo> info = generatedLevelInfo(4);
+    QVERIFY(info.has_value());
+    const Puzzle puzzle = puzzleFromGenerated(*info);
+    const std::vector<MoveRecord> route = referenceMoves(4, OrderType::Normal);
+    QVERIFY(!route.empty());
+    QCOMPARE(static_cast<int>(route.size()), info->referenceSteps);
+
+    SortingSession ordered(puzzle, ChallengeOptions{false, true});
+    QVERIFY(ordered.replayMoves(route));
+    QVERIFY(ordered.isSolved());
+    QCOMPARE(ordered.orderChallengeStatus(), OrderChallengeStatus::Met);
+    QCOMPARE(ordered.completionOrder().front(), puzzle.orderFirstColor);
+    QCOMPARE(ordered.completionOrder().back(), puzzle.orderLastColor);
+    QCOMPARE(ordered.completionOrder().front(), info->firstColor);
+    QCOMPARE(ordered.completionOrder().back(), info->lastColor);
+
+    // Making the second completed colour the required last colour creates an
+    // immediate dynamic conflict; undoing that completion returns to pending.
+    Puzzle wrongLast = puzzle;
+    wrongLast.orderLastColor = info->completionOrder[1];
+    SortingSession conflict(wrongLast, ChallengeOptions{false, true});
+    std::size_t index = 0;
+    for (; index < route.size(); ++index) {
+        QVERIFY(conflict.replayMoves({route[index]}));
+        if (conflict.completionOrder().size() >= 2) {
+            break;
+        }
+    }
+    QVERIFY(index < route.size());
+    QCOMPARE(conflict.completionOrder().size(), std::size_t(2));
+    QCOMPARE(conflict.orderChallengeStatus(), OrderChallengeStatus::Conflict);
+    QVERIFY(conflict.undo());
+    QCOMPARE(conflict.completionOrder().size(), std::size_t(1));
+    QCOMPARE(conflict.orderChallengeStatus(), OrderChallengeStatus::Pending);
+    QVERIFY(conflict.replayMoves(
+        std::vector<MoveRecord>(route.begin() + static_cast<long>(index),
+                                route.end())));
+    QVERIFY(conflict.isSolved());
+    QCOMPARE(conflict.orderChallengeStatus(), OrderChallengeStatus::Conflict);
+
+    // A first colour that differs from the requirement also conflicts
+    // immediately and can be undone back to pending.
+    Puzzle wrongFirst = puzzle;
+    wrongFirst.orderFirstColor = info->completionOrder[1];
+    SortingSession firstConflict(wrongFirst, ChallengeOptions{false, true});
+    for (const MoveRecord& move : route) {
+        QVERIFY(firstConflict.replayMoves({move}));
+        if (!firstConflict.completionOrder().empty()) {
+            break;
+        }
+    }
+    QCOMPARE(firstConflict.completionOrder().size(), std::size_t(1));
+    QCOMPARE(firstConflict.orderChallengeStatus(),
+             OrderChallengeStatus::Conflict);
+    QVERIFY(firstConflict.undo());
+    QVERIFY(firstConflict.completionOrder().empty());
+    QCOMPARE(firstConflict.orderChallengeStatus(),
+             OrderChallengeStatus::Pending);
+}
+
+void CoreRulesTest::generatedLevelsSolveNormallyAndOrdered() {
+    for (int level = 4; level <= 1003; ++level) {
+        const std::optional<GeneratedLevelInfo> info =
+            generatedLevelInfo(level);
+        QVERIFY2(info.has_value(),
+                 qPrintable(QStringLiteral("missing generated level %1").arg(level)));
+        QCOMPARE(levelColorCount(level), info->colorCount);
+        QVERIFY(levelColorCount(level) >= 4 && levelColorCount(level) <= 8);
+        QCOMPARE(static_cast<int>(info->initialTubes.size()),
+                 info->colorCount + 2);
+
+        int empty = 0;
+        std::map<Color, int> counts;
+        for (const Tube& tube : info->initialTubes) {
+            if (tube.empty()) {
+                ++empty;
+                continue;
+            }
+            QCOMPARE(static_cast<int>(tube.size()), kTubeCapacity);
+            bool mixed = false;
+            for (std::size_t ball = 1; ball < tube.size(); ++ball) {
+                if (tube[ball] != tube[ball - 1]) {
+                    mixed = true;
+                }
+            }
+            QVERIFY2(mixed, qPrintable(QStringLiteral("not mixed at %1").arg(level)));
+            for (Color color : tube) {
+                ++counts[color];
+            }
+        }
+        QCOMPARE(empty, 2);
+        QCOMPARE(static_cast<int>(counts.size()), info->colorCount);
+        for (const auto& entry : counts) {
+            QCOMPARE(entry.second, kTubeCapacity);
+        }
+        QVERIFY(info->firstColor != info->lastColor);
+        QVERIFY(info->referenceSteps > 0);
+        QCOMPARE(static_cast<int>(info->route.size()), info->referenceSteps);
+
+        const std::optional<Puzzle> normal = makePuzzle(level, OrderType::Normal);
+        const std::optional<Puzzle> preference =
+            makePuzzle(level, OrderType::Preference);
+        QVERIFY2(normal.has_value(),
+                 qPrintable(QStringLiteral("missing normal puzzle %1").arg(level)));
+        QVERIFY2(preference.has_value(),
+                 qPrintable(QStringLiteral("missing ordered puzzle %1").arg(level)));
+        QVERIFY(normal->initialTubes == preference->initialTubes);
+        QCOMPARE(normal->orderFirstColor, info->firstColor);
+        QCOMPARE(normal->orderLastColor, info->lastColor);
+        QCOMPARE(preference->orderFirstColor, info->firstColor);
+        QCOMPARE(preference->orderLastColor, info->lastColor);
+        QVERIFY(normal->offersOrderChallenge);
+        QVERIFY(preference->offersOrderChallenge);
+        QCOMPARE(normal->colorCount, info->colorCount);
+        QCOMPARE(normal->baseReward, 30);
+
+        SortingSession plainSession(*normal);
+        QVERIFY2(replayRoute(plainSession, referenceRoute(level, OrderType::Normal)),
+                 qPrintable(QStringLiteral("normal route failed at %1").arg(level)));
+        QVERIFY(plainSession.isSolved());
+        QCOMPARE(plainSession.completionOrder().front(), info->firstColor);
+        QCOMPARE(plainSession.completionOrder().back(), info->lastColor);
+        QVERIFY(plainSession.canDeliver());
+
+        SortingSession orderedSession(*preference, ChallengeOptions{false, true});
+        QVERIFY2(replayRoute(orderedSession,
+                             referenceRoute(level, OrderType::Preference)),
+                 qPrintable(QStringLiteral("ordered route failed at %1").arg(level)));
+        QVERIFY(orderedSession.isSolved());
+        QCOMPARE(orderedSession.orderChallengeStatus(), OrderChallengeStatus::Met);
+        const std::optional<DeliveryResult> delivery = orderedSession.deliver();
+        QVERIFY(delivery.has_value());
+        QCOMPARE(delivery->orderTip, kChallengeTip);
+        QCOMPARE(delivery->timingTip, 0);
+    }
+}
+
+void CoreRulesTest::generatedFallbackAndSignatureSamples() {
+    for (int level : {4, 56, 1003}) {
+        const std::optional<GeneratedLevelInfo> fallback =
+            generatedLevelInfo(level, 0);
+        QVERIFY2(fallback.has_value(),
+                 qPrintable(QStringLiteral("fallback missing at %1").arg(level)));
+        QVERIFY(fallback->usedFallback);
+        QCOMPARE(fallback->candidatesTried, 0);
+        QCOMPARE(fallback->colorCount, levelColorCount(level));
+        QCOMPARE(static_cast<int>(fallback->initialTubes.size()),
+                 levelColorCount(level) + 2);
+        const Puzzle puzzle = puzzleFromGenerated(*fallback);
+        SortingSession session(puzzle, ChallengeOptions{false, true});
+        QVERIFY(session.replayMoves(fallback->route));
+        QVERIFY(session.isSolved());
+        QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Met);
+        QCOMPARE(session.completionOrder().front(), fallback->firstColor);
+        QCOMPARE(session.completionOrder().back(), fallback->lastColor);
+    }
+
+    const std::map<int, std::string> expected = {
+        {4, "2660ef13aad84349"},
+        {10, "da7c973b3b448fc1"},
+        {11, "71543bb52aec90ea"},
+        {21, "da268ccdceabce63"},
+        {31, "9e2db89fb7efab2b"},
+        {41, "c44abefc0ed15f32"},
+        {46, "ead6aef54e463201"},
+        {56, "af57383b13738cd7"},
+        {1003, "b4d3aee32ec41e0f"},
+    };
+    for (const auto& entry : expected) {
+        const std::string signature = generatedLevelSignature(entry.first);
+        QCOMPARE(signature, entry.second);
+        QCOMPARE(generatedLevelSignature(entry.first), signature);
+    }
+
+    for (int level : {20000, kMaxLevel - 1, kMaxLevel}) {
+        const auto puzzle = makePuzzle(level, OrderType::Normal);
+        QVERIFY(puzzle.has_value());
+        SortingSession session(*puzzle, ChallengeOptions{false, true});
+        QVERIFY(session.replayMoves(referenceMoves(level, OrderType::Normal)));
+        QVERIFY(session.isSolved());
+        QCOMPARE(session.orderChallengeStatus(), OrderChallengeStatus::Met);
+    }
+}
+
+void CoreRulesTest::generatedDifficultyStatsAndTimeLimits() {
+    QCOMPARE(levelColorCount(4), 4);
+    QCOMPARE(levelColorCount(10), 4);
+    QCOMPARE(levelColorCount(11), 5);
+    QCOMPARE(levelColorCount(20), 5);
+    QCOMPARE(levelColorCount(21), 6);
+    QCOMPARE(levelColorCount(30), 6);
+    QCOMPARE(levelColorCount(31), 7);
+    QCOMPARE(levelColorCount(40), 7);
+    const std::vector<int> cycle = {6, 7, 7, 8, 8};
+    for (int level = 41; level <= 65; ++level) {
+        QCOMPARE(levelColorCount(level),
+                 cycle[static_cast<std::size_t>(((level - 41) / 5) % 5)]);
+    }
+    QCOMPARE(levelColorCount(kMaxLevel), 7);
+    QCOMPARE(levelColorCount(0), 0);
+    QCOMPARE(levelMixingTarget(4), 5);
+    QCOMPARE(levelMixingTarget(11), 6);
+    QCOMPARE(levelMixingTarget(21), 7);
+    QCOMPARE(levelMixingTarget(31), 9);
+    QCOMPARE(levelMixingTarget(41), 7);
+
+    std::map<int, std::pair<int, std::pair<int, int>>> stages;
+    int fallback = 0;
+    int duplicateCount = 0;
+    for (int level = 4; level <= 1003; ++level) {
+        const std::optional<GeneratedLevelInfo> info =
+            generatedLevelInfo(level);
+        QVERIFY(info.has_value());
+        if (info->usedFallback) {
+            ++fallback;
+        }
+        const int stage = stageStartFor(level);
+        auto& entry = stages[stage];
+        if (level == stage) {
+            entry.first = info->mixing;
+        } else {
+            entry.second.first += info->mixing;
+            ++entry.second.second;
+        }
+
+        for (int previous = std::max(4, level - 8); previous < level; ++previous) {
+            const std::optional<GeneratedLevelInfo> old =
+                generatedLevelInfo(previous);
+            QVERIFY(old.has_value());
+            if (old->colorCount != info->colorCount) {
+                continue;
+            }
+            if (isColorAndTubePermutation(info->initialTubes,
+                                          old->initialTubes,
+                                          info->colorCount)) {
+                ++duplicateCount;
+                QFAIL(qPrintable(QStringLiteral("level %1 duplicates %2")
+                                     .arg(level)
+                                     .arg(previous)));
+            }
+        }
+
+        const int steps = info->referenceSteps;
+        const int timed = std::max(90, steps * 6);
+        QCOMPARE(challengeTimeLimitSeconds(level, ChallengeOptions{true, false}),
+                 timed);
+        QCOMPARE(challengeTimeLimitSeconds(level, ChallengeOptions{true, true}),
+                 timed + 30);
+        QCOMPARE(challengeTimeLimitSeconds(level, ChallengeOptions{false, true}), 0);
+    }
+    for (const auto& [stage, data] : stages) {
+        Q_UNUSED(stage);
+        QVERIFY(data.second.second > 0);
+        QVERIFY2(data.first * data.second.second < data.second.first,
+                 qPrintable(QStringLiteral("stage %1 first mixing is not lower")
+                                .arg(stage)));
+    }
+    QCOMPARE(duplicateCount, 0);
+    QCOMPARE(fallback, 0);
+    qInfo("generated 4..1003: fallback=%d/1000 duplicate-rate=0", fallback);
+}
+
+void CoreRulesTest::deliveryContinuesBeyondFixedLevels() {
+    ProgressState state = newProgress();
+    state = applyDelivery(state, 3, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, 4);
+    QCOMPARE(state.balance, 30);
+    state = applyDelivery(state, 4, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, 5);
+    state = applyDelivery(state, 1003, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, 1004);
+    state = applyDelivery(state, 1004, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, 1005);
+
+    const auto balance = state.balance;
+    state = applyDelivery(state, 1, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, 1005);  // replaying never lowers progress
+    QCOMPARE(state.balance, balance + 30);
+
+    state.maxUnlockedLevel = 1000000;
+    state = applyDelivery(state, 1000000, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, 1000001);
+    state.maxUnlockedLevel = kMaxLevel - 1;
+    state = applyDelivery(state, kMaxLevel - 1, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, kMaxLevel);
+    QVERIFY(!state.finalLevelCompleted);
+    state = applyDelivery(state, kMaxLevel, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, kMaxLevel);
+    QVERIFY(state.finalLevelCompleted);
+    state = applyDelivery(state, kMaxLevel, 30, kMaxLevel).value();
+    QCOMPARE(state.maxUnlockedLevel, kMaxLevel);
+
+    state = applyDelivery(newProgress(), 3, 30, 0).value();
+    QCOMPARE(state.maxUnlockedLevel, 4);
+    state = applyDelivery(state, 5, 30, 0).value();
+    QCOMPARE(state.maxUnlockedLevel, 6);
+
+    state.balance = 2147483640LL;
+    state = applyDelivery(state, 71582789, 30, kMaxLevel).value();
+    QCOMPARE(state.balance, 2147483670LL);
+    QCOMPARE(state.maxUnlockedLevel, 71582790);
+
+    state.balance = std::numeric_limits<std::int64_t>::max() - 30;
+    state = applyDelivery(state, 71582790, 30, kMaxLevel).value();
+    QCOMPARE(state.balance, std::numeric_limits<std::int64_t>::max());
+    QVERIFY(!applyDelivery(state, 71582791, 30, kMaxLevel));
 }
 
 QTEST_APPLESS_MAIN(CoreRulesTest)

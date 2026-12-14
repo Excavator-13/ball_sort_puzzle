@@ -30,6 +30,7 @@
 
 #include <cmath>
 #include <functional>
+#include <set>
 
 using namespace fireworks;
 using namespace ui;
@@ -170,6 +171,16 @@ bool boardHasPixel(SortingBoardWidget* board,
     return false;
 }
 
+bool boardHasBallColor(SortingBoardWidget* board, Color color) {
+    const QColor target = ballColor(color);
+    return boardHasPixel(board, [&target](const QColor& pixel) {
+        return pixel.alpha() > 200 &&
+               std::abs(pixel.red() - target.red()) < 45 &&
+               std::abs(pixel.green() - target.green()) < 45 &&
+               std::abs(pixel.blue() - target.blue()) < 45;
+    });
+}
+
 bool hasCompletionRing(SortingBoardWidget* board, int tubeIndex, Color color) {
     const QPoint center = board->tubeCenter(tubeIndex);
     const QImage frame = board->grab(QRect(center.x() - 100, center.y() - 80, 25, 160))
@@ -195,8 +206,11 @@ class UiWalkthroughTest : public QObject {
 private slots:
     void startupOpensWorkbenchWithLevelOne();
     void historyListsThreeFixedLevels();
+    void historyPaginationJumpAndSwitchCancel();
     void legacyV2HistoryResumesSavedChallenges_data();
     void legacyV2HistoryResumesSavedChallenges();
+    void legacyV2CompletionMarkerOpensFourth_data();
+    void legacyV2CompletionMarkerOpensFourth();
     void switchOrderNeedsConfirmation();
     void historyReturnsToOriginalPage();
     void abandonNeedsConfirmation();
@@ -216,6 +230,7 @@ private slots:
     void fireworksGeometryStaysInBounds();
     void rapidMovesKeepCompletionFeedback();
     void resumeAfterRestartRestoresRun();
+    void generatedRunRestoresAfterRestart();
     void autoSaveFailureCanRetry();
     void legacyV1SaveMigratesToWorkbench();
     void restartUnlocksChallengeSelection();
@@ -225,7 +240,10 @@ private slots:
     void lakesideShowUsesDefaultStarAndWrappedColour();
     void timeLimitsLeaveHeadroomForReferenceRoutes();
     void walksThroughAllThreeLevels();
-    void thirdLevelNeverOpensAFourth();
+    void thirdLevelOpensFourthGeneratedOrder();
+    void tenTubeEightColorShowAndShapeControls();
+    void generatedHighLevelDeliveryUnlocksNext_data();
+    void generatedHighLevelDeliveryUnlocksNext();
 };
 
 void UiWalkthroughTest::startupOpensWorkbenchWithLevelOne() {
@@ -292,6 +310,115 @@ void UiWalkthroughTest::historyListsThreeFixedLevels() {
     QVERIFY(findWidget(window, "orderBadge") == nullptr);
 }
 
+void UiWalkthroughTest::historyPaginationJumpAndSwitchCancel() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.maxUnlockedLevel = 13;
+    seeded.balance = 50;
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    QTest::qWait(120);
+    QCOMPARE(window.session()->puzzle().level, 13);
+    const std::vector<MoveRecord> route =
+        referenceMoves(13, OrderType::Normal);
+    QVERIFY(!route.empty());
+    QVERIFY(window.session()->replayMoves({route.front()}));
+    window.sortingPage()->refresh();
+    window.sortingPage()->board()->refresh();
+
+    clickButton(window, "historyButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("deskPage"));
+    // Opening history focuses the page of the current order (page 3 here).
+    QCOMPARE(window.deskPage()->currentPage(), 2);
+    QCOMPARE(window.deskPage()->pageCount(), 3);
+    QCOMPARE(labelText(window, "historyPageLabel"), QStringLiteral("第 3 / 3 页"));
+    QVERIFY(findButton(window, "historyPrevButton")->isEnabled());
+    QVERIFY(!findButton(window, "historyNextButton")->isEnabled());
+    QVERIFY(findButton(window, "acceptLevel13") != nullptr);
+    QVERIFY(findButton(window, "acceptLevel13")->text() == QStringLiteral("继续本关"));
+    QVERIFY(findButton(window, "acceptLevel12") == nullptr);
+    QVERIFY(findButton(window, "acceptLevel14") == nullptr);
+
+    clickButton(window, "historyPrevButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QCOMPARE(labelText(window, "historyPageLabel"), QStringLiteral("第 2 / 3 页"));
+    for (int level = 7; level <= 12; ++level) {
+        auto* accept = findButton(
+            window, QStringLiteral("acceptLevel%1").arg(level).toLatin1().constData());
+        QVERIFY2(accept != nullptr, qPrintable(QString::number(level)));
+        QCOMPARE(accept->parentWidget()->findChildren<QPushButton*>().size(), 1);
+    }
+    QVERIFY(findButton(window, "acceptLevel6") == nullptr);
+    QVERIFY(findButton(window, "acceptLevel13") == nullptr);
+
+    clickButton(window, "historyPrevButton");
+    QCOMPARE(window.deskPage()->currentPage(), 0);
+    QVERIFY(!findButton(window, "historyPrevButton")->isEnabled());
+    QVERIFY(findButton(window, "historyNextButton")->isEnabled());
+    for (int level = 1; level <= 6; ++level) {
+        QVERIFY(findButton(
+                    window,
+                    QStringLiteral("acceptLevel%1").arg(level).toLatin1().constData()) !=
+                nullptr);
+    }
+
+    auto* jump = window.findChild<QLineEdit*>(QStringLiteral("historyJumpEdit"));
+    QVERIFY(jump != nullptr);
+    jump->setText(QStringLiteral("9"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QVERIFY(findButton(window, "acceptLevel9") != nullptr);
+    QVERIFY(!isVisible(window, "deskMessage"));
+    QVERIFY(jump->text().isEmpty());
+
+    jump->setText(QStringLiteral("abc"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QVERIFY(isVisible(window, "deskMessage"));
+    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("无效")));
+    QCOMPARE(window.session()->puzzle().level, 13);
+    QCOMPARE(window.session()->moveCount(), 1);
+
+    jump->setText(QStringLiteral("14"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("尚未开放")));
+
+    jump->setText(QStringLiteral("0"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("无效")));
+
+    jump->setText(QStringLiteral("999999999999999999999"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("无效")));
+
+    jump->setText(QString::number(static_cast<qlonglong>(kMaxLevel) + 1));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 1);
+    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("不存在")));
+
+    jump->setText(QStringLiteral("4"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 0);
+    clickButton(window, "acceptLevel4");
+    QVERIFY(isVisible(window, "switchPrompt"));
+    QVERIFY(labelText(window, "switchPromptLabel").contains(QStringLiteral("第 4 关")));
+    clickButton(window, "cancelSwitchButton");
+    QVERIFY(!isVisible(window, "switchPrompt"));
+    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("已取消")));
+    QCOMPARE(window.currentPageName(), QStringLiteral("deskPage"));
+    QCOMPARE(window.session()->puzzle().level, 13);
+    QCOMPARE(window.session()->moveCount(), 1);
+    saveScreenshot(&window, QStringLiteral("28-history-pagination"));
+}
+
 void UiWalkthroughTest::legacyV2HistoryResumesSavedChallenges_data() {
     QTest::addColumn<QString>("legacyType");
     QTest::addColumn<bool>("ordered");
@@ -350,6 +477,43 @@ void UiWalkthroughTest::legacyV2HistoryResumesSavedChallenges() {
     QCOMPARE(labelText(window, "settlementTipLabel"),
              ordered ? QStringLiteral("+¥10") : QStringLiteral("未选挑战"));
     QCOMPARE(window.progress().balance, ordered ? 50 : 40);
+}
+
+void UiWalkthroughTest::legacyV2CompletionMarkerOpensFourth_data() {
+    QTest::addColumn<bool>("finalCompleted");
+    QTest::addColumn<int>("expectedLevel");
+    QTest::newRow("third just unlocked") << false << 3;
+    QTest::newRow("third delivered") << true << 4;
+}
+
+void UiWalkthroughTest::legacyV2CompletionMarkerOpensFourth() {
+    QFETCH(bool, finalCompleted);
+    QFETCH(int, expectedLevel);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray fixture = QStringLiteral(R"({
+        "version": 2,
+        "progress": {
+            "balance": 30,
+            "maxUnlockedLevel": 3,
+            "finalLevelCompleted": %1,
+            "ownedItems": ["workbench_lamp"],
+            "equippedItems": ["workbench_lamp"]
+        }
+    })").arg(finalCompleted ? QStringLiteral("true") : QStringLiteral("false")).toUtf8();
+    QCOMPARE(file.write(fixture), fixture.size());
+    file.close();
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.show();
+    QCOMPARE(window.progress().maxUnlockedLevel, expectedLevel);
+    QCOMPARE(window.session()->puzzle().level, expectedLevel);
+    QVERIFY(ownsItem(window.progress(), kLampItemId));
+    QVERIFY(isEquipped(window.progress(), kLampItemId));
+    QCOMPARE(window.progress().balance, 30);
 }
 
 void UiWalkthroughTest::switchOrderNeedsConfirmation() {
@@ -1411,6 +1575,106 @@ void UiWalkthroughTest::resumeAfterRestartRestoresRun() {
     QCOMPARE(restored.session()->tubeShape(greenTube), FireworkShape::Star);
 }
 
+void UiWalkthroughTest::generatedRunRestoresAfterRestart() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    seedSave(path, gearedProgress(4));
+
+    const std::vector<std::string>& route =
+        referenceRoute(4, OrderType::Normal);
+    std::vector<std::string> prefix;
+    {
+        const std::optional<Puzzle> puzzle = makePuzzle(4, OrderType::Normal);
+        QVERIFY(puzzle.has_value());
+        SortingSession probe(*puzzle, ChallengeOptions{false, true});
+        for (const std::string& step : route) {
+            QVERIFY(replayRoute(probe, {step}));
+            prefix.push_back(step);
+            if (!probe.completionOrder().empty()) {
+                break;
+            }
+        }
+    }
+    QVERIFY(!prefix.empty());
+    QVERIFY(prefix.size() < route.size());
+
+    RunSnapshot before;
+    FakeClock clock;
+    {
+        MainWindow window(std::make_unique<SaveStore>(path), clock.function());
+        window.resize(1180, 820);
+        window.show();
+        QTest::qWait(150);
+        QCOMPARE(window.session()->puzzle().level, 4);
+        QCOMPARE(window.session()->puzzle().colorCount, 4);
+        setChallenge(window, "timedChallengeCheck", true);
+        setChallenge(window, "orderChallengeCheck", true);
+
+        replayViaUi(window, prefix, 0);
+        QCOMPARE(window.session()->completionOrder().size(), std::size_t(1));
+        clock.advance(3000);
+        QTest::qWait(220);
+        const int completedTube =
+            window.session()->completedTubeFor(window.session()->completionOrder().front());
+        QVERIFY(completedTube >= 0);
+        auto* combo = window.findChild<QComboBox*>(
+            QStringLiteral("shapeCombo%1").arg(completedTube));
+        QVERIFY(combo != nullptr);
+        chooseShape(combo, FireworkShape::Text);
+        QTest::qWait(100);
+        QCOMPARE(window.session()->tubeShape(completedTube), FireworkShape::Text);
+
+        replayViaUi(window, {route[prefix.size()]}, 0);
+        QVERIFY(window.session()->moveCount() >= static_cast<int>(prefix.size()) + 1);
+        before = window.session()->snapshot();
+        QVERIFY(before.challenges.timed);
+        QVERIFY(before.challenges.ordered);
+        QVERIFY(before.locked);
+        QCOMPARE(before.elapsedMs, 3000);
+        window.close();
+        QTest::qWait(80);
+    }
+
+    FakeClock reloadedClock;
+    MainWindow restored(std::make_unique<SaveStore>(path), reloadedClock.function());
+    restored.resize(1180, 820);
+    restored.show();
+    QTest::qWait(150);
+    QCOMPARE(restored.currentPageName(), QStringLiteral("sortingPage"));
+    QCOMPARE(restored.session()->puzzle().level, 4);
+    QCOMPARE(restored.session()->puzzle().colorCount, 4);
+    QVERIFY(restored.session()->snapshot() == before);
+    QVERIFY(restored.session()->challengesLocked());
+    QVERIFY(restored.session()->timerRunning());
+    QVERIFY(restored.session()->canUndo());
+    const int firstTube = restored.session()->completedTubeFor(
+        restored.session()->completionOrder().front());
+    QVERIFY(firstTube >= 0);
+    QCOMPARE(restored.session()->tubeShape(firstTube), FireworkShape::Text);
+
+    reloadedClock.advance(1000);
+    QTest::qWait(220);
+    QCOMPARE(restored.session()->elapsedMs(), before.elapsedMs + 1000);
+
+    const int movesBeforeUndo = restored.session()->moveCount();
+    clickButton(restored, "undoButton");
+    QCOMPARE(restored.session()->moveCount(), movesBeforeUndo - 1);
+    QCOMPARE(restored.session()->tubeShape(firstTube), FireworkShape::Text);
+    QVERIFY(restored.session()->challenges().timed);
+    QVERIFY(restored.session()->challenges().ordered);
+
+    clickButton(restored, "restartButton");
+    QCOMPARE(restored.session()->moveCount(), 0);
+    QVERIFY(restored.session()->completionOrder().empty());
+    QCOMPARE(restored.session()->elapsedMs(), 0);
+    QVERIFY(!restored.session()->challengesLocked());
+    QVERIFY(restored.session()->challenges().timed);
+    QVERIFY(restored.session()->challenges().ordered);
+    QVERIFY(restored.session()->tubeShapes().empty());
+    saveScreenshot(&restored, QStringLiteral("29-generated-run-restart"));
+}
+
 void UiWalkthroughTest::autoSaveFailureCanRetry() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -1686,6 +1950,24 @@ void UiWalkthroughTest::timeLimitsLeaveHeadroomForReferenceRoutes() {
          referenceRoute(3, OrderType::Normal), 90},
         {3, OrderType::Preference, ChallengeOptions{true, true},
          referenceRoute(3, OrderType::Preference), 120},
+        {4, OrderType::Normal, ChallengeOptions{true, false},
+         referenceRoute(4, OrderType::Normal),
+         challengeTimeLimitSeconds(4, ChallengeOptions{true, false})},
+        {4, OrderType::Normal, ChallengeOptions{true, true},
+         referenceRoute(4, OrderType::Normal),
+         challengeTimeLimitSeconds(4, ChallengeOptions{true, true})},
+        {11, OrderType::Normal, ChallengeOptions{true, false},
+         referenceRoute(11, OrderType::Normal),
+         challengeTimeLimitSeconds(11, ChallengeOptions{true, false})},
+        {21, OrderType::Normal, ChallengeOptions{true, true},
+         referenceRoute(21, OrderType::Normal),
+         challengeTimeLimitSeconds(21, ChallengeOptions{true, true})},
+        {31, OrderType::Normal, ChallengeOptions{true, false},
+         referenceRoute(31, OrderType::Normal),
+         challengeTimeLimitSeconds(31, ChallengeOptions{true, false})},
+        {56, OrderType::Normal, ChallengeOptions{true, true},
+         referenceRoute(56, OrderType::Normal),
+         challengeTimeLimitSeconds(56, ChallengeOptions{true, true})},
     };
 
     for (const RouteMeasurement& measurement : measurements) {
@@ -1693,7 +1975,7 @@ void UiWalkthroughTest::timeLimitsLeaveHeadroomForReferenceRoutes() {
         QVERIFY(dir.isValid());
         const QString path = dir.filePath(QStringLiteral("progress.json"));
         ProgressState seeded = newProgress();
-        seeded.maxUnlockedLevel = 3;
+        seeded.maxUnlockedLevel = std::max(3, measurement.level);
         seedSave(path, seeded);
 
         MainWindow window(std::make_unique<SaveStore>(path));
@@ -1765,33 +2047,41 @@ void UiWalkthroughTest::walksThroughAllThreeLevels() {
     clickButton(window, "deliverButton");
     QTest::qWait(300);
     QCOMPARE(window.progress().balance, 90);
-    QCOMPARE(window.progress().maxUnlockedLevel, 3);
+    QCOMPARE(window.progress().maxUnlockedLevel, 4);
     QCOMPARE(findButton(window, "settlementNextButton")->text(),
-             QStringLiteral("重玩本关"));
+             QStringLiteral("接下一单 · 第 4 关"));
     saveScreenshot(&window, QStringLiteral("26-three-level-walkthrough"));
 
     clickButton(window, "settlementNextButton");
-    QCOMPARE(window.session()->puzzle().level, 3);
-    QCOMPARE(window.progress().maxUnlockedLevel, 3);
-    replayViaUi(window, referenceRoute(3, OrderType::Normal));
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+    QCOMPARE(window.session()->puzzle().level, 4);
+    QCOMPARE(window.session()->puzzle().colorCount, 4);
+    QCOMPARE(static_cast<int>(window.session()->puzzle().initialTubes.size()), 6);
+    QVERIFY(window.session()->puzzle().offersOrderChallenge);
+    QVERIFY(!window.session()->challenges().timed);
+    QVERIFY(!window.session()->challenges().ordered);
+    replayViaUi(window, referenceRoute(4, OrderType::Normal));
     QVERIFY(window.session()->isSolved());
     clickButton(window, "deliverButton");
     QCOMPARE(window.currentPageName(), QStringLiteral("settlementPage"));
     QCOMPARE(window.progress().balance, 120);
+    QCOMPARE(window.progress().maxUnlockedLevel, 5);
     clickButton(window, "settlementDeskButton");
-    QCOMPARE(labelText(window, "levelStatus3"), QStringLiteral("已通关 · 可重玩"));
-    QVERIFY(findButton(window, "acceptLevel4") == nullptr);
+    QCOMPARE(labelText(window, "levelStatus4"), QStringLiteral("已通关 · 可重玩"));
+    QVERIFY(findButton(window, "acceptLevel5") != nullptr);
+    QVERIFY(findButton(window, "acceptLevel4") != nullptr);
 
     window.close();
     MainWindow restored(std::make_unique<SaveStore>(path));
     restored.show();
     clickButton(restored, "historyButton");
     QCOMPARE(restored.progress().balance, 120);
-    QCOMPARE(labelText(restored, "levelStatus3"), QStringLiteral("已通关 · 可重玩"));
-    QVERIFY(findButton(restored, "acceptLevel4") == nullptr);
+    QCOMPARE(restored.progress().maxUnlockedLevel, 5);
+    QCOMPARE(labelText(restored, "levelStatus4"), QStringLiteral("已通关 · 可重玩"));
+    QVERIFY(findButton(restored, "acceptLevel5") != nullptr);
 }
 
-void UiWalkthroughTest::thirdLevelNeverOpensAFourth() {
+void UiWalkthroughTest::thirdLevelOpensFourthGeneratedOrder() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("progress.json"));
@@ -1812,20 +2102,287 @@ void UiWalkthroughTest::thirdLevelNeverOpensAFourth() {
     clickButton(window, "deliverButton");
     QTest::qWait(300);
     QCOMPARE(window.progress().balance, 40);
-    QCOMPARE(window.progress().maxUnlockedLevel, 3);
+    QCOMPARE(window.progress().maxUnlockedLevel, 4);
     QCOMPARE(findButton(window, "settlementNextButton")->text(),
-             QStringLiteral("重玩本关"));
+             QStringLiteral("接下一单 · 第 4 关"));
 
     clickButton(window, "settlementNextButton");
     QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
-    QCOMPARE(window.session()->puzzle().level, 3);
-    QCOMPARE(window.progress().maxUnlockedLevel, 3);
+    QCOMPARE(window.session()->puzzle().level, 4);
+    QCOMPARE(window.progress().maxUnlockedLevel, 4);
+    QCOMPARE(window.session()->puzzle().colorCount, 4);
+    QVERIFY(window.session()->puzzle().offersOrderChallenge);
     QVERIFY(window.session()->canChangeChallenges());
     QVERIFY(!window.session()->challenges().timed);
     QVERIFY(!window.session()->challenges().ordered);
     clickButton(window, "historyButton");
-    QVERIFY(findButton(window, "acceptLevel4") == nullptr);
-    QVERIFY(findButton(window, "acceptLevel3") != nullptr);
+    QVERIFY(findButton(window, "acceptLevel4") != nullptr);
+    QVERIFY(findButton(window, "acceptLevel5") == nullptr);
+    QCOMPARE(labelText(window, "levelStatus4"), QStringLiteral("已开放"));
+    QCOMPARE(findButton(window, "acceptLevel4")->text(), QStringLiteral("继续本关"));
+}
+
+void UiWalkthroughTest::tenTubeEightColorShowAndShapeControls() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = gearedProgress(56);
+    seeded.maxUnlockedLevel = 56;
+    seeded.equippedItems.clear();
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(window.minimumSize());
+    window.show();
+    QTest::qWait(180);
+    QCOMPARE(window.session()->puzzle().level, 56);
+    QCOMPARE(levelColorCount(56), 8);
+    QCOMPARE(window.session()->puzzle().colorCount, 8);
+    QCOMPARE(static_cast<int>(window.session()->puzzle().initialTubes.size()), 10);
+    const Puzzle& puzzle = window.session()->puzzle();
+    auto* orderCheck =
+        window.findChild<QCheckBox*>(QStringLiteral("orderChallengeCheck"));
+    QVERIFY(orderCheck != nullptr);
+    QVERIFY(orderCheck->isVisible());
+    QVERIFY(orderCheck->text().contains(
+        colorNameZh(puzzle.orderFirstColor) + QStringLiteral("第一")));
+    QVERIFY(orderCheck->text().contains(
+        colorNameZh(puzzle.orderLastColor) + QStringLiteral("最后")));
+    setChallenge(window, "timedChallengeCheck", true);
+    setChallenge(window, "orderChallengeCheck", true);
+
+    std::set<Color> boardColors;
+    for (const Tube& tube : window.session()->puzzle().initialTubes) {
+        for (Color color : tube) {
+            boardColors.insert(color);
+        }
+    }
+    QCOMPARE(boardColors.size(), std::size_t(8));
+
+    std::set<QString> names;
+    std::set<QString> hexes;
+    std::set<QRgb> rgb;
+    for (int index = 0; index < kPlayableColorCount; ++index) {
+        const Color color = static_cast<Color>(index);
+        names.insert(colorNameZh(color));
+        hexes.insert(colorHex(color));
+        rgb.insert(ballColor(color).rgb());
+    }
+    QCOMPARE(names.size(), std::size_t(8));
+    QCOMPARE(hexes.size(), std::size_t(8));
+    QCOMPARE(rgb.size(), std::size_t(8));
+
+    auto* board = window.sortingPage()->board();
+    for (Color color : boardColors) {
+        QVERIFY2(boardHasBallColor(board, color),
+                 qPrintable(colorNameZh(color) + QStringLiteral(" missing from board")));
+    }
+    QPoint previousCenter;
+    for (int tube = 0; tube < 10; ++tube) {
+        const QPoint center = board->tubeCenter(tube);
+        QVERIFY(board->rect().contains(center));
+        if (tube > 0) {
+            QVERIFY(center.x() > previousCenter.x());
+        }
+        previousCenter = center;
+    }
+
+    const std::vector<MoveRecord> moves =
+        referenceMoves(56, OrderType::Normal);
+    QVERIFY(!moves.empty());
+    QVERIFY(window.session()->replayMoves(moves));
+    QVERIFY(window.session()->isSolved());
+    QCOMPARE(window.session()->completionOrder().size(), std::size_t(8));
+    window.sortingPage()->refresh();
+    board->refresh();
+    QTest::qWait(80);
+
+    auto* side = window.findChild<QScrollArea*>("sortingSideScroll");
+    QVERIFY(side != nullptr);
+    QCOMPARE(side->horizontalScrollBar()->maximum(), 0);
+    for (const char* name : {"sortingTimerLabel", "preferenceStatusLabel"}) {
+        auto* tip = window.findChild<QLabel*>(name);
+        QVERIFY(tip != nullptr && tip->isVisible());
+        QCOMPARE(tip->text(), QStringLiteral("已达成 · 小费 +¥10"));
+        const QRect bounds(tip->mapTo(side->viewport(), QPoint()), tip->size());
+        QVERIFY(side->viewport()->rect().contains(bounds));
+    }
+
+    auto* chips = window.findChild<QWidget*>("completionChips");
+    QVERIFY(chips != nullptr);
+    QPoint previousChip;
+    for (int sequence = 1; sequence <= 8; ++sequence) {
+        auto* chip = chips->findChild<QLabel*>(
+            QStringLiteral("completionChip%1").arg(sequence));
+        QVERIFY(chip != nullptr && chip->isVisible());
+        const QPoint center = chip->geometry().center();
+        if (sequence > 1 && sequence <= 5) {
+            QCOMPARE(center.y(), previousChip.y());
+            QVERIFY(center.x() > previousChip.x());
+        } else if (sequence == 6) {
+            QCOMPARE(center.x(), previousChip.x());
+            QVERIFY(center.y() > previousChip.y());
+        } else if (sequence > 6) {
+            QCOMPARE(center.y(), previousChip.y());
+            QVERIFY(center.x() < previousChip.x());
+        }
+        previousChip = center;
+    }
+    saveScreenshot(window.sortingPage(), QStringLiteral("31-eight-color-completion"));
+
+    int completedTubes = 0;
+    for (int tube = 0; tube < 10; ++tube) {
+        if (!window.session()->isTubeComplete(tube)) {
+            continue;
+        }
+        ++completedTubes;
+        auto* combo = board->findChild<QComboBox*>(
+            QStringLiteral("shapeCombo%1").arg(tube));
+        QVERIFY(combo != nullptr);
+        QVERIFY(combo->isVisible());
+        QCOMPARE(combo->geometry(), board->shapeSelectorRect(tube));
+        QVERIFY(board->rect().contains(combo->geometry()));
+        QVERIFY(combo->geometry().bottom() < board->tubeCenter(tube).y());
+    }
+    QCOMPARE(completedTubes, 8);
+
+    const int firstTube =
+        window.session()->completedTubeFor(window.session()->completionOrder().front());
+    QVERIFY(firstTube >= 0);
+    auto* firstCombo = board->findChild<QComboBox*>(
+        QStringLiteral("shapeCombo%1").arg(firstTube));
+    QVERIFY(firstCombo != nullptr);
+    chooseShape(firstCombo, FireworkShape::Text);
+    QTest::qWait(60);
+    QCOMPARE(window.session()->tubeShape(firstTube), FireworkShape::Text);
+
+    clickButton(window, "deliverButton");
+    QTest::qWait(350);
+    QCOMPARE(window.currentPageName(), QStringLiteral("settlementPage"));
+    QCOMPARE(window.progress().balance, 250);
+    QCOMPARE(window.progress().maxUnlockedLevel, 57);
+    const ShowArrangement& arrangement = window.settlementPage()->arrangement();
+    QCOMPARE(arrangement.shots.size(), std::size_t(8));
+    std::set<Color> showColors;
+    for (const FireworkShot& shot : arrangement.shots) {
+        showColors.insert(shot.color);
+    }
+    QCOMPARE(showColors.size(), std::size_t(8));
+    QCOMPARE(arrangement.shots.front().shape, FireworkShape::Text);
+    auto* arrangementChips = window.findChild<QWidget*>("settlementChips");
+    QVERIFY(arrangementChips != nullptr);
+    for (int sequence = 1; sequence <= 8; ++sequence) {
+        auto* chip = arrangementChips->findChild<QLabel*>(
+            QStringLiteral("settlementChip%1").arg(sequence));
+        QVERIFY(chip != nullptr && chip->isVisible());
+        QVERIFY(arrangementChips->rect().contains(chip->geometry()));
+        QVERIFY(chip->width() >= chip->sizeHint().width());
+        const FireworkShot& shot = arrangement.shots[static_cast<std::size_t>(sequence - 1)];
+        QCOMPARE(chip->text(), QStringLiteral("%1 %2 · %3")
+                                   .arg(sequence)
+                                   .arg(colorNameZh(shot.color), shapeName(shot.shape)));
+    }
+    QVERIFY(window.settlementPage()->fireworks()->isPlaying());
+    QCOMPARE(window.settlementPage()->fireworks()->burstCount(), 8);
+    saveScreenshot(&window, QStringLiteral("30-ten-tube-eight-color-show"));
+}
+
+void UiWalkthroughTest::generatedHighLevelDeliveryUnlocksNext_data() {
+    QTest::addColumn<int>("level");
+    QTest::addColumn<int>("nextLevel");
+    QTest::addColumn<qint64>("startingBalance");
+    QTest::newRow("ordinary-high") << 1003 << 1004 << qint64{0};
+    QTest::newRow("previous-cap") << 1000000 << 1000001 << qint64{0};
+    QTest::newRow("representation-limit") << kMaxLevel << kMaxLevel << qint64{0};
+    QTest::newRow("high-balance") << 71582789 << 71582790 << qint64{2147483640};
+}
+
+void UiWalkthroughTest::generatedHighLevelDeliveryUnlocksNext() {
+    QFETCH(int, level);
+    QFETCH(int, nextLevel);
+    QFETCH(qint64, startingBalance);
+    const qint64 expectedBalance = startingBalance + 30;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.maxUnlockedLevel = level;
+    seeded.balance = startingBalance;
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    QTest::qWait(200);
+    QCOMPARE(window.session()->puzzle().level, level);
+    QCOMPARE(window.progress().maxUnlockedLevel, level);
+    QVERIFY(!window.session()->challenges().timed);
+    QVERIFY(!window.session()->challenges().ordered);
+    const std::vector<MoveRecord> moves =
+        referenceMoves(level, OrderType::Normal);
+    QVERIFY(!moves.empty());
+    QVERIFY(window.session()->replayMoves(moves));
+    QVERIFY(window.session()->isSolved());
+    window.sortingPage()->refresh();
+    window.sortingPage()->board()->refresh();
+
+    clickButton(window, "deliverButton");
+    QTest::qWait(300);
+    QCOMPARE(window.currentPageName(), QStringLiteral("settlementPage"));
+    QCOMPARE(window.progress().balance, expectedBalance);
+    QCOMPARE(labelText(window, "settlementBalanceLabel"), money(expectedBalance));
+    QCOMPARE(window.progress().maxUnlockedLevel, nextLevel);
+    const auto saved = SaveStore(path).load();
+    QVERIFY(saved.ok);
+    QCOMPARE(saved.state.balance, expectedBalance);
+    QCOMPARE(saved.state.maxUnlockedLevel, nextLevel);
+    QCOMPARE(window.settlementPage()->arrangement().shots.size(),
+             std::size_t(levelColorCount(level)));
+
+    clickButtonInstantly(window, "deliverButton");
+    clickButtonInstantly(window, "deliverButton");
+    QTest::qWait(80);
+    QCOMPARE(window.progress().balance, expectedBalance);
+
+    const ShowArrangement delivered = window.settlementPage()->arrangement();
+    clickButton(window, "settlementDeskButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("deskPage"));
+    auto* jump = window.findChild<QLineEdit*>(QStringLiteral("historyJumpEdit"));
+    QVERIFY(jump != nullptr);
+    jump->setText(QStringLiteral("1"));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), 0);
+    jump->setText(QString::number(nextLevel));
+    clickButton(window, "historyJumpButton");
+    QCOMPARE(window.deskPage()->currentPage(), (nextLevel - 1) / 6);
+    const QByteArray entry = QStringLiteral("acceptLevel%1").arg(nextLevel).toLatin1();
+    const auto* accept = findButton(window, entry.constData());
+    QVERIFY(accept != nullptr && accept->isEnabled() && accept->isVisible());
+    QVERIFY(!findButton(window, "historyNextButton")->isEnabled());
+    QCOMPARE(window.session()->puzzle().level, level);
+    QVERIFY(findButton(window, "deskBackButton")->text().contains(QStringLiteral("结算")));
+    clickButton(window, "deskBackButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("settlementPage"));
+    QCOMPARE(window.settlementPage()->arrangement().shots.size(),
+             delivered.shots.size());
+    QCOMPARE(window.progress().balance, expectedBalance);
+    clickButton(window, "settlementReplayButton");
+    QTest::qWait(80);
+    QVERIFY(window.settlementPage()->fireworks()->isPlaying());
+    QCOMPARE(window.progress().balance, expectedBalance);
+
+    clickButton(window, "settlementNextButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+    QCOMPARE(window.session()->puzzle().level, nextLevel);
+    QCOMPARE(window.progress().maxUnlockedLevel, nextLevel);
+
+    MainWindow restored(std::make_unique<SaveStore>(path));
+    QCOMPARE(restored.progress().maxUnlockedLevel, nextLevel);
+    QCOMPARE(restored.progress().balance, expectedBalance);
+    QCOMPARE(labelText(restored, "sortingBalance"), money(expectedBalance));
+    QCOMPARE(restored.session()->puzzle().level, nextLevel);
+    QCOMPARE(restored.session()->puzzle().initialTubes,
+             window.session()->puzzle().initialTubes);
 }
 
 QTEST_MAIN(UiWalkthroughTest)

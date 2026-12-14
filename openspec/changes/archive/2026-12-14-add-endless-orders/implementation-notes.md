@@ -1,0 +1,44 @@
+# Implementation Notes
+
+- Change: add-endless-orders
+- Schema: spec-driven
+- Store: local (no registered OpenSpec stores)
+- Implementation roots: `/Users/watuji/MyGitDev/ball_sort_puzzle`
+- Updated: 2026-12-14T20:06:28+08:00
+- Implementation revision: `b6e558e` with uncommitted working-tree changes (implementation, tests, README, task checkboxes)
+- Progress: 8/8 tasks complete; implementation is ready for independent verification
+
+## Implementation Map
+
+| Task / requirement / scenario | Code and tests | Decisions / context |
+| ----------------------------- | -------------- | ------------------- |
+| 1.1 eight colours, fixed routes, dynamic order conflict/undo | `src/core/Color.h`, `src/core/Board.cpp`, `src/core/Board.h`, `src/core/Levels.cpp`; `tests/test_core.cpp` (`eightColorRoundTrip`, `generatedOrderUsesDynamicEnds`, existing fixed-route/conflict tests) | Colours are `R/G/B/Y/P/O/C/M` (`Red/Green/Blue/Yellow/Purple/Orange/Cyan/Magenta`). `Puzzle::orderFirstColor/orderLastColor` default to red/blue; order status and UI hints use those fields. |
+| 1.2 deterministic reverse generation, forward verification, fallback templates, samples | `src/core/LevelGenerator.cpp`, `src/core/Levels.cpp`, `src/core/Levels.h`, `CMakeLists.txt`; `tests/test_core.cpp` (`generatedLevelsSolveNormallyAndOrdered`, `generatedFallbackAndSignatureSamples`) | Fixed integer SplitMix-style RNG, deterministic move/order traversal, reverse moves leave the source empty/same-colour and never create a locked product, cycle removal, forward replay under `SortingSession`, then ordered replay. 32 candidate budget; each rejected/accepted target-shape hit starts a fresh deterministic walk. Templates are keyed by colour count + target mixing + template index, transformed by colour/tube permutations, and checked against the recent-8 permutation-equivalence window. |
+| 1.3 difficulty, mixing, time limits, recorded statistics | `LevelGenerator.cpp` (`levelColorCount`, `levelMixingTarget`, stage helper), `Challenge.cpp`, `Board.cpp`; `tests/test_core.cpp` (`generatedDifficultyStatsAndTimeLimits`) | Colour stages: 4–10 four, 11–20 five, 21–30 six, 31–40 seven, then 5-level blocks cycling 6/7/7/8/8. Mixing is within-tube adjacent colour changes; each stage's first level is constrained lower than its following levels. Generated timed limit = `max(90, referenceSteps*6)` plus 30 when ordered. Batch 4..1003 currently records fallback `0/1000` and recent permutation duplicate rate `0`; forced fallback is tested separately. |
+| 2.1 unlock progression and high-number orders | `src/core/Progress.cpp`, `src/core/Progress.h`, `src/ui/MainWindow.cpp`, `src/core/Levels.cpp` (`kMaxLevel`); `tests/test_core.cpp` (`deliveryContinuesBeyondFixedLevels`, `deliveryUnlocksLevelsAndCaps`), `tests/test_ui.cpp` (`walksThroughAllThreeLevels`, `thirdLevelOpensFourthGeneratedOrder`, `generatedHighLevelDeliveryUnlocksNext`) | `levelCount()` now returns the safety cap `kMaxLevel = 1000000`; fixed table remains three entries. Delivering third opens fourth; delivery advances from the delivered number and never lowers progress. `applyDelivery` still honors a positive `totalLevels` cap for backward compatibility and treats 0/infinite as the safety cap. |
+| 2.2 v3 save, backups, v1/v2 migration, generated-run restore | `src/persistence/SaveStore.cpp/.h`, `Progress.h` (`kSaveVersion=3`), `MainWindow.cpp`, `OrderDeskPage`; `tests/test_persistence.cpp` (v3 round-trip, v1/v2 migration/backups, generator mismatch), `tests/test_ui.cpp` (`generatedRunRestoresAfterRestart`, `legacyV2CompletionMarkerOpensFourth`) | v3 writes root `generatorVersion`; loading a mismatched generator version drops only an unfinished generated run, retaining progress. v2 opens level 4 only when `finalLevelCompleted` is true. First write over v1/v2 preserves `*.v1.backup.json` / `*.v2.backup.json` atomically before writing v3. Generated runs save moves/challenges/elapsed/shape, so restart/restore/undo/replay rebuild identically. |
+| 2.3 history pagination and jump | `src/ui/OrderDeskPage.cpp/.h`, `src/ui/MainWindow.cpp`; `tests/test_ui.cpp` (`historyListsThreeFixedLevels`, `historyPaginationJumpAndSwitchCancel`, `historyReturnsToOriginalPage`, high-level history test) | Six reusable card slots, only current page populated. Opening history focuses the page of the current run, otherwise highest unlocked. Jump validates digits, overflow, existence, and openness without replacing the run; invalid input shows an error and keeps the page/run. Switch confirmation/cancel and settlement return/replay behavior are preserved. |
+| 3.1 colours, dynamic order hints, ten-tube layout, eight-shot show | `src/ui/Theme.cpp`, `SortingPage.cpp`, `SortingBoardWidget.cpp`, `SettlementPage.cpp/.h`, `OrderDeskPage.cpp`; `tests/test_ui.cpp` (`tenTubeEightColorShowAndShapeControls`, `perTubeShapesAreUsedByTheShow`, `lakesideShowUsesDefaultStarAndWrappedColour`) | Added four distinct ball colours/names. Order checkbox/detail and history hints use the puzzle's first/last colours. Ten-tube layout tightens gap/min width; firework body is tall enough for selectors above the tube centre at minimum window size. Settlement arrangement chips use a 4-column grid for up to eight shots. |
+| 3.2 README, updated legacy tests, CTest, calibration | `README.md`, `tests/test_core.cpp`, `tests/test_ui.cpp`, `tasks.md` | README now documents the generated-level catalog, deterministic/fallback design, signatures, v3/v1/v2 migration, pagination, eight colours, and calibration. Old "third level never opens a fourth" expectations were replaced by generated fourth-level expectations. Automated Qt UI reference-route calibration covers fixed levels plus 4/11/21/31/56; no human playtest or Windows runtime execution was performed in this session. |
+
+## Checks Run
+
+| Command | Working directory / setup | Result / evidence | Run time or revision |
+| ------- | ------------------------- | ----------------- | -------------------- |
+| `cmake --build build -j 4` | `/Users/watuji/MyGitDev/ball_sort_puzzle`; existing macOS/Qt build tree | Passed; `fireworks_shop`, core, persistence, UI and test targets built | 2026-12-14, current dirty revision |
+| `ctest --test-dir build --output-on-failure` | same repo root; `ui_walkthrough` runs with `QT_QPA_PLATFORM=offscreen` via CMake test properties | Passed: 3/3 test groups (`core_rules`, `progress_save`, `ui_walkthrough`), 0 failures; UI group ~89 s. Log under `build/Testing/Temporary/LastTest.log`. | 2026-12-14, after final generator tuning |
+| `./build/tests/test_core generatedDifficultyStatsAndTimeLimits ...` | same repo; direct QtTest run | Passed; recorded `generated 4..1003: fallback=0/1000 duplicate-rate=0` | 2026-12-14 |
+| `QT_QPA_PLATFORM=offscreen ./build/tests/test_ui timeLimitsLeaveHeadroomForReferenceRoutes` | same repo; offscreen Qt UI | Passed; calibration qInfo for levels 1/2/3/4/11/21/31/56, all reference routes far below configured limits (see README table) | 2026-12-14 |
+
+Forced fallback, batch normal/ordered route replay, sample signatures, v3/v2/v1 migration, ten-tube/eight-colour rendering, and generated restart/undo are all covered by the committed test sources above.
+
+## Verification Reminders
+
+- Generated outputs are intentionally frozen by `kLevelGeneratorVersion = 1`. Changing `LevelGenerator.cpp` will change reference routes and signatures; update `kLevelGeneratorVersion`, the nine signature fixtures in `tests/test_core.cpp`, and the README sample table together.
+- `tests/test_core.cpp` currently asserts fallback rate `0/1000` and signature strings; those are deterministic expectations for this revision, not external authority.
+- Forced fallback is exercised via `generatedLevelInfo(level, 0)` and template transformation; normal generation currently does not need fallback. Check template-orbit duplicate avoidance if fallback frequency changes.
+- Stage-first mixing bounds are enforced statistically (first level lower than the rest of its stage), not as a fixed exact mixing per level.
+- UI calibration values in README are automated offscreen measurements from this session and include test click pacing/animation; they are not human playtest timings. Windows execution was not run, though RNG, ordering, and sample signatures are platform-independent.
+- v1 cannot distinguish "third level unlocked" from "third level completed"; it deliberately stays at level 3. v2 opens level 4 only with `finalLevelCompleted`. Verify this boundary remains as specified.
+- Game currently uses `kMaxLevel = 1000000` as an explicit safety cap; history pages, jump parsing, save parsing, and delivery arithmetic are guarded around it.
+- Screenshots from the UI test are under `build/screenshots` if generated during the run; no verification verdict has been produced by this apply session.

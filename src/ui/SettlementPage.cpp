@@ -4,6 +4,7 @@
 #include "ui/Theme.h"
 
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QLabel>
@@ -13,6 +14,8 @@
 
 namespace ui {
 namespace {
+
+constexpr int kArrangementColumns = 2;
 
 QLabel* makeLabel(const QString& text, const char* objectName = nullptr) {
     auto* label = new QLabel(text);
@@ -43,7 +46,7 @@ QLabel* makeOrderChip(const FireworkShot& shot, int sequence) {
     chip->setAlignment(Qt::AlignCenter);
     chip->setStyleSheet(
         QStringLiteral("color:#150e0c; background-color:%1; border-radius:10px; "
-                       "padding:5px 9px; font-weight:700; font-size:12px;")
+                       "padding:5px 12px; font-weight:700; font-size:12px;")
             .arg(colorHex(shot.color)));
     return chip;
 }
@@ -155,9 +158,13 @@ void SettlementPage::buildUi() {
 
     chipContainer_ = new QWidget();
     chipContainer_->setObjectName(QStringLiteral("settlementChips"));
-    chipLayout_ = new QHBoxLayout(chipContainer_);
+    chipLayout_ = new QGridLayout(chipContainer_);
     chipLayout_->setContentsMargins(0, 0, 0, 0);
-    chipLayout_->setSpacing(5);
+    chipLayout_->setHorizontalSpacing(8);
+    chipLayout_->setVerticalSpacing(6);
+    for (int column = 0; column < kArrangementColumns; ++column) {
+        chipLayout_->setColumnStretch(column, 1);
+    }
     summaryLayout->addWidget(chipContainer_);
 
     summaryLayout->addStretch(1);
@@ -204,7 +211,7 @@ void SettlementPage::buildUi() {
     });
 }
 
-void SettlementPage::showResult(const DeliveryResult& result, int newBalance,
+void SettlementPage::showResult(const DeliveryResult& result, qint64 newBalance,
                                 const ShowArrangement& arrangement,
                                 const QString& orderLabel,
                                 const QString& nextLabel) {
@@ -241,14 +248,11 @@ void SettlementPage::rebuildOrderChips() {
     clearLayout(chipLayout_);
     const auto& shots = arrangement_.shots;
     for (std::size_t index = 0; index < shots.size(); ++index) {
-        chipLayout_->addWidget(makeOrderChip(shots[index], static_cast<int>(index) + 1));
-        if (index + 1 < shots.size()) {
-            auto* arrow = makeLabel(QStringLiteral("→"));
-            arrow->setStyleSheet(QStringLiteral("color:#7f6a5b;"));
-            chipLayout_->addWidget(arrow);
-        }
+        chipLayout_->addWidget(
+            makeOrderChip(shots[index], static_cast<int>(index) + 1),
+            static_cast<int>(index / kArrangementColumns),
+            static_cast<int>(index % kArrangementColumns));
     }
-    chipLayout_->addStretch(1);
 }
 
 void SettlementPage::onBurstStarted(int index, Color color) {

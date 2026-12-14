@@ -1,6 +1,7 @@
 #include "core/Levels.h"
 
 #include <cctype>
+#include <map>
 
 namespace fireworks {
 namespace {
@@ -20,7 +21,7 @@ const std::vector<LevelDefinition>& levelDefinitions() {
     return levels;
 }
 
-int levelCount() { return static_cast<int>(levelDefinitions().size()); }
+int levelCount() { return kMaxLevel; }
 
 const LevelDefinition* findLevel(int levelIndex) {
     for (const LevelDefinition& level : levelDefinitions()) {
@@ -51,6 +52,26 @@ std::optional<Tube> parseTubePattern(const std::string& pattern) {
 }
 
 std::optional<Puzzle> makePuzzle(int levelIndex, OrderType type) {
+    if (levelIndex > kFixedLevelCount) {
+        const std::optional<GeneratedLevelInfo> generated =
+            generatedLevelInfo(levelIndex);
+        if (!generated) {
+            return std::nullopt;
+        }
+        Puzzle puzzle;
+        puzzle.level = levelIndex;
+        puzzle.type = type;
+        puzzle.baseReward = 30;
+        puzzle.challengeTip = kChallengeTip;
+        puzzle.colorCount = generated->colorCount;
+        puzzle.offersOrderChallenge = true;
+        puzzle.orderFirstColor = generated->firstColor;
+        puzzle.orderLastColor = generated->lastColor;
+        puzzle.referenceSteps = generated->referenceSteps;
+        puzzle.initialTubes = generated->initialTubes;
+        return puzzle;
+    }
+
     const LevelDefinition* level = findLevel(levelIndex);
     if (level == nullptr) {
         return std::nullopt;
@@ -74,6 +95,8 @@ std::optional<Puzzle> makePuzzle(int levelIndex, OrderType type) {
         }
         puzzle.initialTubes.push_back(std::move(*tube));
     }
+    puzzle.referenceSteps =
+        static_cast<int>(referenceRoute(levelIndex, type).size());
     return puzzle;
 }
 
@@ -120,6 +143,7 @@ const std::vector<std::string>& referenceRoute(int levelIndex, OrderType type) {
     static const std::vector<std::string> level3Normal = {
         "AE", "AF", "BA", "BE", "BA", "BF", "DE", "DF",
         "CD", "CE", "CF", "CD"};
+    static std::map<int, std::vector<std::string>> generatedRoutes;
 
     if (levelIndex == 1) {
         return level1;
@@ -130,7 +154,50 @@ const std::vector<std::string>& referenceRoute(int levelIndex, OrderType type) {
     if (levelIndex == 3) {
         return type == OrderType::Preference ? level3Ordered : level3Normal;
     }
+    if (levelIndex > kFixedLevelCount) {
+        const auto cached = generatedRoutes.find(levelIndex);
+        if (cached != generatedRoutes.end()) {
+            return cached->second;
+        }
+        const std::optional<GeneratedLevelInfo> generated =
+            generatedLevelInfo(levelIndex);
+        if (!generated) {
+            return empty;
+        }
+        std::vector<std::string> route;
+        route.reserve(generated->route.size());
+        for (const MoveRecord& move : generated->route) {
+            std::string step;
+            step.push_back(static_cast<char>('A' + move.from));
+            step.push_back(static_cast<char>('A' + move.to));
+            route.push_back(std::move(step));
+        }
+        const auto inserted =
+            generatedRoutes.emplace(levelIndex, std::move(route));
+        return inserted.first->second;
+    }
     return empty;
+}
+
+std::vector<MoveRecord> referenceMoves(int levelIndex, OrderType type) {
+    std::vector<MoveRecord> moves;
+    if (levelIndex > kFixedLevelCount) {
+        const std::optional<GeneratedLevelInfo> generated =
+            generatedLevelInfo(levelIndex);
+        if (generated) {
+            return generated->route;
+        }
+        return moves;
+    }
+    for (const std::string& step : referenceRoute(levelIndex, type)) {
+        if (step.size() != 2) {
+            continue;
+        }
+        const int from = std::toupper(static_cast<unsigned char>(step[0])) - 'A';
+        const int to = std::toupper(static_cast<unsigned char>(step[1])) - 'A';
+        moves.push_back(MoveRecord{from, to});
+    }
+    return moves;
 }
 
 }  // namespace fireworks

@@ -83,6 +83,14 @@ struct Puzzle {
     int challengeTip = kChallengeTip;
     int colorCount = 0;
     bool offersOrderChallenge = false;
+    /// First and last colour required by the optional order challenge.  Fixed
+    /// levels use red/blue; generated levels take the two ends of their
+    /// verified reference route.
+    Color orderFirstColor = Color::Red;
+    Color orderLastColor = Color::Blue;
+    /// Number of moves in the verified reference route.  Only generated
+    /// levels use this to derive their timed challenge limit.
+    int referenceSteps = 0;
 
     bool hasPreference() const { return type == OrderType::Preference; }
 };
@@ -148,6 +156,7 @@ public:
 
     bool canDeliver() const;
     bool delivered() const { return delivered_; }
+    std::optional<DeliveryResult> deliveryResult() const;
     /// Marks the order delivered and returns its one payment.  A second call
     /// returns std::nullopt, which is the guard against double settlement.
     std::optional<DeliveryResult> deliver();

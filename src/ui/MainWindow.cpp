@@ -114,7 +114,7 @@ void MainWindow::loadAndStart() {
     }
     if (!restored) {
         const int level = std::clamp(progress_.maxUnlockedLevel, 1,
-                                     std::max(1, levelCount()));
+                                     kMaxLevel);
         startOrderInternal(level, false, false);
     }
 
@@ -129,8 +129,13 @@ void MainWindow::loadAndStart() {
             false);
     } else if (loaded.migratedFromV1) {
         sorting_->setMessage(
-            QStringLiteral("旧版存档已升级到 v2：余额、已购外观与开放关卡已保留，"
+            QStringLiteral("旧版存档已升级到 v3：余额、已购外观与开放关卡已保留，"
                            "已购灯牌和星形默认启用。"),
+            false);
+    } else if (loaded.migratedFromV2) {
+        sorting_->setMessage(
+            QStringLiteral("旧版存档已升级到 v3：余额、外观和未完成订单已保留；"
+                           "v2 中已通关第三关的进度会开放第四关。"),
             false);
     }
 }
@@ -156,8 +161,8 @@ void MainWindow::startOrder(int level) {
 }
 
 void MainWindow::startOrderInternal(int level, bool show, bool save) {
-    if (level < 1 || level > levelCount()) {
-        desk_->setMessage(QStringLiteral("没有第 %1 关，游戏只有三关。").arg(level), true);
+    if (level < 1 || level > kMaxLevel) {
+        desk_->setMessage(QStringLiteral("没有第 %1 关，关卡编号超出范围。").arg(level), true);
         return;
     }
     if (level > progress_.maxUnlockedLevel) {
@@ -196,7 +201,7 @@ void MainWindow::openWorkbench() {
         // A delivered session has no resumable board anymore; entering the
         // workbench again starts the highest open order from its initial board.
         const int level = std::clamp(progress_.maxUnlockedLevel, 1,
-                                     std::max(1, levelCount()));
+                                     kMaxLevel);
         startOrderInternal(level, false, false);
     }
     if (session_ == nullptr) {
@@ -225,6 +230,8 @@ void MainWindow::showHistory() {
     const bool hasRun = hasUnfinishedRun();
     desk_->setCurrentRun(hasRun ? session_->puzzle().level : 0,
                          hasRun && session_->isSolved());
+    desk_->setFocusLevel(
+        hasRun ? session_->puzzle().level : progress_.maxUnlockedLevel);
     desk_->hideSwitchPrompt();
     desk_->setMessage(QString());
     pendingAccept_.reset();
@@ -297,16 +304,20 @@ void MainWindow::handleDeliver() {
     if (session_ == nullptr || session_->delivered() || pendingDelivery_) {
         return;
     }
-    const std::optional<DeliveryResult> result = session_->deliver();
+    const std::optional<DeliveryResult> result = session_->deliveryResult();
     if (!result) {
         return;
     }
 
-    // The session is already marked delivered, so a repeated click cannot pay
-    // twice even if the save below fails.
-    pendingDeliveryResult_ = *result;
     pendingDelivery_ = applyDelivery(progress_, session_->puzzle().level,
-                                     result->total(), levelCount());
+                                     result->total(), kMaxLevel);
+    if (!pendingDelivery_) {
+        sorting_->setMessage(QStringLiteral("余额无法容纳本次报酬，订单尚未交货。"), true);
+        return;
+    }
+    // Mark the session delivered before saving so a retry cannot pay twice.
+    session_->deliver();
+    pendingDeliveryResult_ = *result;
     attemptDeliverySave();
 }
 
@@ -371,7 +382,7 @@ ShowArrangement MainWindow::buildArrangement() const {
 }
 
 QString MainWindow::nextOrderLabel(int level) const {
-    if (level < levelCount()) {
+    if (level < kMaxLevel) {
         return QStringLiteral("接下一单 · 第 %1 关").arg(level + 1);
     }
     return QStringLiteral("重玩本关");
@@ -382,7 +393,7 @@ void MainWindow::handleNextOrder() {
         return;
     }
     const int level = session_->puzzle().level;
-    startOrder(std::min(level + 1, levelCount()));
+    startOrder(level < kMaxLevel ? level + 1 : level);
 }
 
 void MainWindow::handleRetrySave() {
