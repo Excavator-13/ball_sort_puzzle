@@ -41,6 +41,8 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc \
                    mingw-w64-ucrt-x86_64-qt6-base
 ```
 
+安装后运行 `cmake --version` 确认能输出版本号。若没有输出且返回码为 127，先按上面的步骤完成全量升级，再检查 UCRT64 环境和依赖。
+
 ## 构建与运行
 
 ### macOS
