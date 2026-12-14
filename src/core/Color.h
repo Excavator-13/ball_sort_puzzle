@@ -4,8 +4,21 @@
 
 namespace fireworks {
 
-/// The four fireworks colours used by every fixed level.
-enum class Color { Red, Green, Blue, Yellow, None };
+/// The eight fireworks colours.  The first four are used by the fixed levels;
+/// generated levels progressively use more of the remaining colours.
+enum class Color {
+    Red,
+    Green,
+    Blue,
+    Yellow,
+    Purple,
+    Orange,
+    Cyan,
+    Magenta,
+    None
+};
+
+constexpr int kPlayableColorCount = 8;
 
 constexpr int kTubeCapacity = 4;
 

@@ -19,7 +19,7 @@ QColor ballShadow(Color color);
 QString colorNameZh(Color color);
 QString colorHex(Color color);
 
-QString money(int amount);
+QString money(qint64 amount);
 QString levelTitle(int level);
 QString shapeName(FireworkShape shape);
 QString challengeTimingName(int elapsedSeconds, int limitSeconds);

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace fireworks {
 namespace {
@@ -27,7 +28,8 @@ bool readPositiveInt(const QJsonObject& object, const char* key, int* value) {
         return false;
     }
     const double number = raw.toDouble();
-    if (number < 0.0 || number != std::floor(number)) {
+    if (number < 0.0 || number > std::numeric_limits<int>::max() ||
+        number != std::floor(number)) {
         return false;
     }
     *value = static_cast<int>(number);
@@ -62,9 +64,10 @@ bool readStringSet(const QJsonObject& object, const char* key,
 
 bool parseProgress(const QJsonObject& object, ProgressState* state,
                    QString* error) {
-    int balance = 0;
+    const QJsonValue balanceValue = object.value(QStringLiteral("balance"));
+    const qint64 balance = balanceValue.toInteger(-1);
     int maxLevel = 0;
-    if (!readPositiveInt(object, "balance", &balance) ||
+    if (balance < 0 ||
         !readPositiveInt(object, "maxUnlockedLevel", &maxLevel) || maxLevel < 1) {
         if (error != nullptr) {
             *error = formatError();
@@ -94,9 +97,9 @@ bool parseProgress(const QJsonObject& object, ProgressState* state,
     ProgressState parsed;
     parsed.version = kSaveVersion;
     parsed.balance = balance;
-    parsed.maxUnlockedLevel = std::clamp(maxLevel, 1, std::max(1, levelCount()));
-    parsed.finalLevelCompleted = parsed.maxUnlockedLevel == levelCount() &&
-                                 object.value(QStringLiteral("finalLevelCompleted")).toBool();
+    parsed.maxUnlockedLevel = maxLevel;
+    parsed.finalLevelCompleted =
+        object.value(QStringLiteral("finalLevelCompleted")).toBool();
     parsed.ownedItems = std::move(owned);
     parsed.equippedItems = std::move(equipped);
     parsed.customText = customText.toStdString();
@@ -128,8 +131,7 @@ bool parseLegacyProgress(const QJsonObject& object, ProgressState* state,
 
 bool parseRun(const QJsonObject& object, RunSnapshot* run) {
     int level = 0;
-    if (!readPositiveInt(object, "level", &level) || level < 1 ||
-        level > levelCount()) {
+    if (!readPositiveInt(object, "level", &level) || level < 1) {
         return false;
     }
 
@@ -255,19 +257,27 @@ QString SaveStore::filePath() const {
 void SaveStore::setFilePath(const QString& filePath) { filePath_ = filePath; }
 
 QString SaveStore::backupFilePath() const {
+    return backupFilePathForVersion(1);
+}
+
+QString SaveStore::backupFilePathForVersion(int version) const {
     const QFileInfo info(filePath());
     const QString base = info.completeBaseName().isEmpty()
                              ? QStringLiteral("progress")
                              : info.completeBaseName();
     return info.absolutePath() + QLatin1Char('/') + base +
-           QStringLiteral(".v1.backup.json");
+           QStringLiteral(".v%1.backup.json").arg(version);
+}
+
+QString SaveStore::v2BackupFilePath() const {
+    return backupFilePathForVersion(2);
 }
 
 void SaveStore::setWriteFailureForTesting(bool fail) { failWrites_ = fail; }
 
 QJsonObject progressToJson(const ProgressState& state) {
     QJsonObject object;
-    object.insert(QStringLiteral("balance"), state.balance);
+    object.insert(QStringLiteral("balance"), static_cast<qint64>(state.balance));
     object.insert(QStringLiteral("maxUnlockedLevel"), state.maxUnlockedLevel);
     object.insert(QStringLiteral("finalLevelCompleted"), state.finalLevelCompleted);
 
@@ -336,7 +346,7 @@ bool SaveStore::backupLegacyIfNeeded(QString* error) {
         }
         return false;
     }
-    const QJsonDocument document = QJsonDocument::fromJson(existing.readAll());
+    const QByteArray legacyBytes = existing.readAll();
     if (existing.error() != QFileDevice::NoError) {
         if (error != nullptr) {
             *error = QStringLiteral("无法检查旧版存档：%1").arg(existing.errorString());
@@ -344,21 +354,21 @@ bool SaveStore::backupLegacyIfNeeded(QString* error) {
         return false;
     }
     existing.close();
-    if (document.object().value(QStringLiteral("version")).toInt(-1) != 1) {
+    const QJsonDocument document = QJsonDocument::fromJson(legacyBytes);
+    const int version =
+        document.object().value(QStringLiteral("version")).toInt(-1);
+    if (version != 1 && version != 2) {
         return true;
     }
 
-    const QString backup = backupFilePath();
+    const QString backup = backupFilePathForVersion(version);
     const QFileInfo backupInfo(backup);
-    if (!backupInfo.isSymLink()) {
-        if (!backupInfo.exists() && existing.copy(backup)) {
+    if (!backupInfo.isSymLink() && (!backupInfo.exists() || backupInfo.isFile())) {
+        QSaveFile backupFile(backup);
+        if (backupFile.open(QIODevice::WriteOnly) &&
+            backupFile.write(legacyBytes) == legacyBytes.size() &&
+            backupFile.commit()) {
             return true;
-        }
-        if (backupInfo.isFile()) {
-            const SaveLoadResult previous = SaveStore(backup).load();
-            if (previous.ok && previous.migratedFromV1) {
-                return true;
-            }
         }
     }
 
@@ -405,7 +415,7 @@ SaveLoadResult SaveStore::load() const {
         return result;
     }
     const int version = versionValue.toInt(-1);
-    if (version != 1 && version != kSaveVersion) {
+    if (version != 1 && version != 2 && version != kSaveVersion) {
         result.ok = false;
         result.error = QStringLiteral("存档版本不受支持");
         return result;
@@ -430,11 +440,46 @@ SaveLoadResult SaveStore::load() const {
         return result;
     }
 
+    if (version == 2) {
+        // Version 2 recorded only whether level 3 had been delivered through
+        // finalLevelCompleted.  Without that marker the third level was only
+        // unlocked, so it must not silently open level 4.
+        if (result.state.finalLevelCompleted) {
+            result.state.maxUnlockedLevel =
+                std::max(result.state.maxUnlockedLevel, 4);
+        }
+        result.migratedFromV2 = true;
+    }
+
+    int savedGeneratorVersion = kLevelGeneratorVersion;
+    if (version == kSaveVersion) {
+        const QJsonValue generatorValue =
+            root.value(QStringLiteral("generatorVersion"));
+        if (!generatorValue.isUndefined() && !generatorValue.isNull()) {
+            if (!generatorValue.isDouble() ||
+                generatorValue.toDouble() !=
+                    std::floor(generatorValue.toDouble()) ||
+                generatorValue.toInt(-1) < 1) {
+                result.ok = false;
+                result.error = formatError();
+                return result;
+            }
+            savedGeneratorVersion = generatorValue.toInt(-1);
+        }
+    }
+
     const QJsonValue runValue = root.value(QStringLiteral("run"));
     if (runValue.isObject()) {
         RunSnapshot run;
         if (parseRun(runValue.toObject(), &run)) {
-            result.run = std::move(run);
+            if (run.level > kFixedLevelCount &&
+                savedGeneratorVersion != kLevelGeneratorVersion) {
+                // A generated board cannot be rebuilt by a different level
+                // generator; keep the out-of-run state and drop only the run.
+                result.runDiscarded = true;
+            } else {
+                result.run = std::move(run);
+            }
         } else {
             // A broken run must not cost the player their balance or shop
             // purchases; drop the run and let the workbench start fresh.
@@ -470,6 +515,7 @@ bool SaveStore::save(const SaveData& data, QString* error) {
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), kSaveVersion);
+    root.insert(QStringLiteral("generatorVersion"), kLevelGeneratorVersion);
     root.insert(QStringLiteral("progress"), progressToJson(data.progress));
     if (data.run) {
         root.insert(QStringLiteral("run"), runToJson(*data.run));

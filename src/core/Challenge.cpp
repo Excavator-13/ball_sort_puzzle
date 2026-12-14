@@ -1,5 +1,7 @@
 #include "core/Challenge.h"
 
+#include "core/Levels.h"
+
 #include <algorithm>
 #include <chrono>
 
@@ -25,8 +27,15 @@ int challengeTimeLimitSeconds(int level, const ChallengeOptions& options) {
             return 60;
         case 3:
             return options.ordered ? 120 : 90;
-        default:
-            return 90;
+        default: {
+            const std::optional<GeneratedLevelInfo> info =
+                generatedLevelInfo(level);
+            const long long steps =
+                info ? static_cast<long long>(info->referenceSteps) : 0LL;
+            const long long base = std::max(90LL, steps * 6LL);
+            const long long limit = base + (options.ordered ? 30LL : 0LL);
+            return static_cast<int>(std::min<long long>(limit, 1000000000LL));
+        }
     }
 }
 

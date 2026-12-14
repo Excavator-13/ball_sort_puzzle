@@ -14,7 +14,7 @@ class QPushButton;
 class QCheckBox;
 class QComboBox;
 class QFrame;
-class QHBoxLayout;
+class QGridLayout;
 class QTimer;
 
 namespace ui {
@@ -46,7 +46,7 @@ public:
     SortingSession* session() const { return session_; }
     SortingBoardWidget* board() const { return board_; }
 
-    void setBalance(int balance);
+    void setBalance(qint64 balance);
     void setLoadout(const Loadout& loadout);
     const Loadout& loadout() const { return loadout_; }
     void refresh();
@@ -83,7 +83,7 @@ private:
 
     SortingSession* session_ = nullptr;
     Loadout loadout_;
-    int balance_ = 0;
+    qint64 balance_ = 0;
     std::vector<int> configTubes_;
     std::map<int, QComboBox*> shapeCombos_;
 
@@ -102,7 +102,7 @@ private:
     QLabel* orderDetail_ = nullptr;
 
     QWidget* completionPanel_ = nullptr;
-    QHBoxLayout* chipLayout_ = nullptr;
+    QGridLayout* chipLayout_ = nullptr;
 
     QLabel* messageLabel_ = nullptr;
     QLabel* saveErrorLabel_ = nullptr;

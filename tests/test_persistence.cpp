@@ -1,4 +1,5 @@
 #include "persistence/SaveStore.h"
+#include "core/Levels.h"
 
 #include <QDir>
 #include <QFile>
@@ -63,12 +64,18 @@ private slots:
     void saveAndLoadRoundTrip();
     void savedJsonIsVersioned();
     void earlierV2SaveDoesNotAssumeFinalLevelCompleted();
+    void version2MigrationDependsOnFinalMarker_data();
+    void version2MigrationDependsOnFinalMarker();
+    void version2BackupIsPreservedBeforeV3Save();
+    void version2ReupgradeBacksUpActiveSnapshot();
     void legacyV1IsMigrated();
     void legacyV1IsBackedUpBeforeV2Save();
     void failedLegacyBackupPreservesOriginalUntilRetry();
     void corruptedJsonIsRejected();
     void unsupportedVersionIsRejected();
     void invalidRunIsDiscardedButProgressSurvives();
+    void generatedRunRoundTripsInV3();
+    void generatorMismatchOnlyDropsGeneratedRun();
     void failedSaveLeavesPreviousFileIntact();
     void retryAfterFailureSucceeds();
     void defaultPathIsBesideExecutable();
@@ -119,6 +126,8 @@ void PersistenceTest::savedJsonIsVersioned() {
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
     QCOMPARE(root.value(QStringLiteral("version")).toInt(), kSaveVersion);
+    QCOMPARE(root.value(QStringLiteral("generatorVersion")).toInt(),
+             kLevelGeneratorVersion);
 
     const QJsonObject progress = root.value(QStringLiteral("progress")).toObject();
     QCOMPARE(progress.value(QStringLiteral("balance")).toInt(), 80);
@@ -151,13 +160,120 @@ void PersistenceTest::earlierV2SaveDoesNotAssumeFinalLevelCompleted() {
     const QString path = dir.filePath(QStringLiteral("progress.json"));
     QJsonObject progress = progressToJson(richProgress());
     progress.remove(QStringLiteral("finalLevelCompleted"));
-    writeJson(path, QJsonObject{{QStringLiteral("version"), kSaveVersion},
+    writeJson(path, QJsonObject{{QStringLiteral("version"), 2},
                                 {QStringLiteral("progress"), progress}});
 
     const SaveLoadResult loaded = SaveStore(path).load();
     QVERIFY(loaded.ok);
+    QVERIFY(loaded.migratedFromV2);
     QCOMPARE(loaded.state.maxUnlockedLevel, 3);
     QVERIFY(!loaded.state.finalLevelCompleted);
+}
+
+void PersistenceTest::version2MigrationDependsOnFinalMarker_data() {
+    QTest::addColumn<bool>("finalCompleted");
+    QTest::addColumn<int>("expectedLevel");
+    QTest::newRow("third level unlocked only") << false << 3;
+    QTest::newRow("third level delivered") << true << 4;
+}
+
+void PersistenceTest::version2MigrationDependsOnFinalMarker() {
+    QFETCH(bool, finalCompleted);
+    QFETCH(int, expectedLevel);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState state = richProgress();
+    state.maxUnlockedLevel = 3;
+    state.finalLevelCompleted = finalCompleted;
+    writeJson(path, QJsonObject{{QStringLiteral("version"), 2},
+                                {QStringLiteral("progress"), progressToJson(state)}});
+
+    const SaveLoadResult loaded = SaveStore(path).load();
+    QVERIFY(loaded.ok);
+    QVERIFY(loaded.migratedFromV2);
+    QCOMPARE(loaded.state.version, kSaveVersion);
+    QCOMPARE(loaded.state.maxUnlockedLevel, expectedLevel);
+    QCOMPARE(loaded.state.balance, state.balance);
+    QVERIFY(ownsItem(loaded.state, kLampItemId));
+    QVERIFY(isEquipped(loaded.state, kLampItemId));
+    QCOMPARE(loaded.state.customText, state.customText);
+}
+
+void PersistenceTest::version2BackupIsPreservedBeforeV3Save() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState state = richProgress();
+    state.maxUnlockedLevel = 3;
+    state.finalLevelCompleted = true;
+    writeJson(path, QJsonObject{{QStringLiteral("version"), 2},
+                                {QStringLiteral("progress"), progressToJson(state)}});
+
+    SaveStore store(path);
+    const SaveLoadResult loaded = store.load();
+    QVERIFY(loaded.ok);
+    QVERIFY(loaded.migratedFromV2);
+    QCOMPARE(loaded.state.maxUnlockedLevel, 4);
+    QVERIFY(!QFile::exists(store.v2BackupFilePath()));
+
+    QVERIFY(store.save(SaveData{loaded.state, std::nullopt}));
+    QVERIFY(QFile::exists(store.v2BackupFilePath()));
+    QVERIFY(!QFile::exists(store.backupFilePath()));
+
+    ProgressState changed = loaded.state;
+    changed.balance += 10;
+    QVERIFY(store.save(SaveData{changed, std::nullopt}));
+
+    QFile backup(store.v2BackupFilePath());
+    QVERIFY(backup.open(QIODevice::ReadOnly));
+    const QJsonObject backupRoot = QJsonDocument::fromJson(backup.readAll()).object();
+    QCOMPARE(backupRoot.value(QStringLiteral("version")).toInt(), 2);
+    QCOMPARE(backupRoot.value(QStringLiteral("progress"))
+                 .toObject()
+                 .value(QStringLiteral("balance"))
+                 .toInt(),
+             state.balance);
+
+    QFile current(path);
+    QVERIFY(current.open(QIODevice::ReadOnly));
+    const QJsonObject currentRoot = QJsonDocument::fromJson(current.readAll()).object();
+    QCOMPARE(currentRoot.value(QStringLiteral("version")).toInt(), kSaveVersion);
+    QCOMPARE(currentRoot.value(QStringLiteral("progress"))
+                 .toObject()
+                 .value(QStringLiteral("balance"))
+                 .toInt(),
+             changed.balance);
+}
+
+void PersistenceTest::version2ReupgradeBacksUpActiveSnapshot() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    SaveStore store(path);
+    ProgressState state = richProgress();
+    state.balance = 30;
+    QJsonObject legacy{{QStringLiteral("version"), 2},
+                       {QStringLiteral("progress"), progressToJson(state)}};
+    writeJson(store.v2BackupFilePath(), legacy);
+
+    state.balance = 90;
+    const RunSnapshot run = richRun();
+    legacy.insert(QStringLiteral("progress"), progressToJson(state));
+    legacy.insert(QStringLiteral("run"), runToJson(run));
+    writeJson(path, legacy);
+
+    const auto loaded = store.load();
+    QVERIFY(loaded.ok && loaded.migratedFromV2 && loaded.run.has_value());
+    QCOMPARE(loaded.state.balance, 90);
+    QCOMPARE(*loaded.run, run);
+    QVERIFY(store.save(SaveData{loaded.state, loaded.run}));
+    ++state.balance;
+    QVERIFY(store.save(SaveData{state, run}));
+
+    QFile backup(store.v2BackupFilePath());
+    QVERIFY(backup.open(QIODevice::ReadOnly));
+    QCOMPARE(backup.readAll(), QJsonDocument(legacy).toJson());
 }
 
 void PersistenceTest::legacyV1IsMigrated() {
@@ -212,7 +328,7 @@ void PersistenceTest::legacyV1IsBackedUpBeforeV2Save() {
     QFile current(path);
     QVERIFY(current.open(QIODevice::ReadOnly));
     const QJsonObject currentRoot = QJsonDocument::fromJson(current.readAll()).object();
-    QCOMPARE(currentRoot.value(QStringLiteral("version")).toInt(), 2);
+    QCOMPARE(currentRoot.value(QStringLiteral("version")).toInt(), kSaveVersion);
     QCOMPARE(currentRoot.value(QStringLiteral("progress"))
                  .toObject()
                  .value(QStringLiteral("balance"))
@@ -308,6 +424,82 @@ void PersistenceTest::invalidRunIsDiscardedButProgressSurvives() {
     QVERIFY(!loaded.run.has_value());
     QCOMPARE(loaded.state.balance, 80);
     QVERIFY(isEquipped(loaded.state, kLampItemId));
+}
+
+void PersistenceTest::generatedRunRoundTripsInV3() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("nested/progress.json"));
+    SaveStore store(path);
+
+    ProgressState state = newProgress();
+    state.balance = 125;
+    state.maxUnlockedLevel = 10;
+    state.ownedItems = {kStarItemId};
+    state.equippedItems = {kStarItemId};
+    RunSnapshot run;
+    run.level = 7;
+    run.type = OrderType::Normal;
+    run.challenges = ChallengeOptions{true, true};
+    run.locked = true;
+    run.elapsedMs = 4321;
+    run.moves = referenceMoves(7, OrderType::Normal);
+    QVERIFY(!run.moves.empty());
+    QString error;
+    QVERIFY2(store.save(SaveData{state, run}, &error), qPrintable(error));
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), kSaveVersion);
+    QCOMPARE(root.value(QStringLiteral("generatorVersion")).toInt(),
+             kLevelGeneratorVersion);
+
+    const SaveLoadResult loaded = SaveStore(path).load();
+    QVERIFY(loaded.ok);
+    QCOMPARE(loaded.state, state);
+    QVERIFY(loaded.run.has_value());
+    QCOMPARE(*loaded.run, run);
+}
+
+void PersistenceTest::generatorMismatchOnlyDropsGeneratedRun() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState state = newProgress();
+    state.balance = 80;
+    state.maxUnlockedLevel = 10;
+    RunSnapshot generated;
+    generated.level = 7;
+    generated.type = OrderType::Normal;
+    generated.moves = referenceMoves(7, OrderType::Normal);
+    QVERIFY(!generated.moves.empty());
+
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), kSaveVersion);
+    root.insert(QStringLiteral("generatorVersion"), kLevelGeneratorVersion + 1);
+    root.insert(QStringLiteral("progress"), progressToJson(state));
+    root.insert(QStringLiteral("run"), runToJson(generated));
+    writeJson(path, root);
+
+    const SaveLoadResult discarded = SaveStore(path).load();
+    QVERIFY(discarded.ok);
+    QVERIFY(discarded.runDiscarded);
+    QVERIFY(!discarded.run.has_value());
+    QCOMPARE(discarded.state.balance, 80);
+    QCOMPARE(discarded.state.maxUnlockedLevel, 10);
+
+    RunSnapshot fixed;
+    fixed.level = 2;
+    fixed.type = OrderType::Normal;
+    fixed.moves = {MoveRecord{1, 3}};
+    root.insert(QStringLiteral("run"), runToJson(fixed));
+    writeJson(path, root);
+    const SaveLoadResult retained = SaveStore(path).load();
+    QVERIFY(retained.ok);
+    QVERIFY(!retained.runDiscarded);
+    QVERIFY(retained.run.has_value());
+    QCOMPARE(retained.run->level, 2);
 }
 
 void PersistenceTest::failedSaveLeavesPreviousFileIntact() {

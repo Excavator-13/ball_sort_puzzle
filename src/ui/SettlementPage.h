@@ -8,7 +8,7 @@
 #include "ui/CoreAliases.h"
 
 class QLabel;
-class QHBoxLayout;
+class QGridLayout;
 class QPushButton;
 
 namespace ui {
@@ -21,7 +21,7 @@ class SettlementPage : public QWidget {
 public:
     explicit SettlementPage(QWidget* parent = nullptr);
 
-    void showResult(const DeliveryResult& result, int newBalance,
+    void showResult(const DeliveryResult& result, qint64 newBalance,
                     const ShowArrangement& arrangement,
                     const QString& orderLabel,
                     const QString& nextLabel);
@@ -51,7 +51,7 @@ private:
     QLabel* balanceLabel_ = nullptr;
     QLabel* burstLabel_ = nullptr;
     QWidget* chipContainer_ = nullptr;
-    QHBoxLayout* chipLayout_ = nullptr;
+    QGridLayout* chipLayout_ = nullptr;
     QPushButton* nextButton_ = nullptr;
     QPushButton* replayButton_ = nullptr;
     FireworksWidget* fireworks_ = nullptr;

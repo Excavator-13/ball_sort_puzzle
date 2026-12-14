@@ -1,12 +1,14 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace fireworks {
 
-constexpr int kSaveVersion = 2;
+constexpr int kSaveVersion = 3;
 
 constexpr const char* kLampItemId = "workbench_lamp";
 constexpr const char* kStarItemId = "star_firework";
@@ -32,7 +34,7 @@ bool isKnownItem(const std::string& id);
 
 struct ProgressState {
     int version = kSaveVersion;
-    int balance = 0;
+    std::int64_t balance = 0;
     std::set<std::string> ownedItems;
     std::set<std::string> equippedItems;
     std::string customText;
@@ -91,7 +93,8 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state, const std::strin
 
 /// Produces the out-of-run state after delivering a level.  Balance increases
 /// once and the next unlocked level advances, capped at the last level.
-ProgressState applyDelivery(ProgressState state, int deliveredLevel, int reward,
-                            int totalLevels);
+/// Returns no candidate if the reward cannot be credited in full.
+std::optional<ProgressState> applyDelivery(ProgressState state, int deliveredLevel,
+                                           int reward, int totalLevels);
 
 }  // namespace fireworks

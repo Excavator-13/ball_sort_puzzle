@@ -23,9 +23,10 @@ struct ChallengeOptions {
 };
 
 /// Time limit for the timed challenge, in whole seconds.  Zero means the timed
-/// challenge is not selected.  The single-challenge limits are 30 / 60 / 90
-/// seconds; the third level's double challenge gets 120 seconds because the
-/// order requirement forces a longer route.
+/// challenge is not selected.  Fixed levels keep 30 / 60 / 90 seconds (third
+/// level double challenge 120); generated levels use
+/// max(90, referenceSteps * 6) seconds, plus 30 when the order challenge is
+/// selected.
 int challengeTimeLimitSeconds(int level, const ChallengeOptions& options);
 
 /// Monotonic stopwatch used only for the timed challenge.  Time accrues while

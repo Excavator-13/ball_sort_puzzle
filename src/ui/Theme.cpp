@@ -50,6 +50,14 @@ QColor ballColor(Color color) {
             return QColor(0x2E, 0x7D, 0xE8);
         case Color::Yellow:
             return QColor(0xF4, 0xC5, 0x2A);
+        case Color::Purple:
+            return QColor(0x9C, 0x5B, 0xE8);
+        case Color::Orange:
+            return QColor(0xFF, 0x8A, 0x2B);
+        case Color::Cyan:
+            return QColor(0x24, 0xC7, 0xD9);
+        case Color::Magenta:
+            return QColor(0xE8, 0x5B, 0xB5);
         case Color::None:
             break;
     }
@@ -72,6 +80,14 @@ QString colorNameZh(Color color) {
             return QStringLiteral("蓝色");
         case Color::Yellow:
             return QStringLiteral("黄色");
+        case Color::Purple:
+            return QStringLiteral("紫色");
+        case Color::Orange:
+            return QStringLiteral("橙色");
+        case Color::Cyan:
+            return QStringLiteral("青色");
+        case Color::Magenta:
+            return QStringLiteral("粉红");
         case Color::None:
             break;
     }
@@ -80,7 +96,7 @@ QString colorNameZh(Color color) {
 
 QString colorHex(Color color) { return ballColor(color).name(); }
 
-QString money(int amount) { return QStringLiteral("¥%1").arg(amount); }
+QString money(qint64 amount) { return QStringLiteral("¥%1").arg(amount); }
 
 QString levelTitle(int level) {
     switch (level) {

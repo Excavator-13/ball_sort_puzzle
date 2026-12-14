@@ -1,5 +1,9 @@
 #include "core/Progress.h"
 
+#include <limits>
+
+#include "core/Levels.h"
+
 #include <algorithm>
 
 namespace fireworks {
@@ -227,14 +231,24 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
     return evaluation;
 }
 
-ProgressState applyDelivery(ProgressState state, int deliveredLevel, int reward,
-                            int totalLevels) {
+std::optional<ProgressState> applyDelivery(ProgressState state, int deliveredLevel,
+                                           int reward, int totalLevels) {
+    if (reward < 0 || state.balance < 0 ||
+        state.balance > std::numeric_limits<std::int64_t>::max() - reward) {
+        return std::nullopt;
+    }
     state.version = kSaveVersion;
     state.balance += reward;
-    if (totalLevels > 0) {
-        const int nextLevel = std::min(deliveredLevel + 1, totalLevels);
+    const int cap = totalLevels > 0 ? totalLevels : kMaxLevel;
+    if (deliveredLevel >= 1 && deliveredLevel <= cap) {
+        const int nextLevel =
+            deliveredLevel < cap ? deliveredLevel + 1 : cap;
         state.maxUnlockedLevel = std::max(state.maxUnlockedLevel, nextLevel);
+    }
+    if (totalLevels > 0) {
         state.finalLevelCompleted |= deliveredLevel == totalLevels;
+    } else {
+        state.finalLevelCompleted |= deliveredLevel >= kMaxLevel;
     }
     return state;
 }

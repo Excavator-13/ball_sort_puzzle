@@ -35,7 +35,9 @@ QPainterPath triangleMarker(const QPointF& center, qreal size) {
 
 QRectF fireworkBody(const QRectF& tube) {
     const qreal width = tube.width() * 0.56;
-    const qreal bodyHeight = std::min(tube.height() * 0.40, width * 2.35);
+    // A slightly taller body keeps narrow ten-tube layouts readable and leaves
+    // room for the per-tube shape selector above the tube centre.
+    const qreal bodyHeight = std::min(tube.height() * 0.40, width * 4.5);
     const qreal stickLength = tube.height() * 0.20;
     return QRectF(tube.center().x() - width / 2.0,
                   tube.bottom() - stickLength - bodyHeight, width, bodyHeight);
@@ -268,12 +270,15 @@ SortingBoardWidget::Layout SortingBoardWidget::computeLayout() const {
     const qreal bottom = std::max<qreal>(top + 240.0, height() - 26.0);
     layout.boardArea = QRectF(26.0, top, width() - 52.0, bottom - top);
 
-    const qreal gap = std::clamp(layout.boardArea.width() * 0.024, 14.0, 30.0);
+    const bool crowded = count > 8;
+    const qreal gap = crowded
+                          ? std::clamp(layout.boardArea.width() * 0.012, 8.0, 16.0)
+                          : std::clamp(layout.boardArea.width() * 0.024, 14.0, 30.0);
     const qreal maxTubeWidth = count <= 3 ? 148.0 : 106.0;
     qreal tubeWidth =
         std::min(maxTubeWidth,
                  (layout.boardArea.width() - gap * (count - 1)) / count);
-    tubeWidth = std::max<qreal>(tubeWidth, 46.0);
+    tubeWidth = std::max<qreal>(tubeWidth, crowded ? 36.0 : 46.0);
     qreal tubeHeight = std::min<qreal>(layout.boardArea.height() - 34.0, 430.0);
     tubeHeight = std::max<qreal>(tubeHeight, 230.0);
 

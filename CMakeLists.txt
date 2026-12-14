@@ -16,6 +16,7 @@ qt_standard_project_setup()
 add_library(fireworks_core STATIC
     src/core/Board.cpp
     src/core/Challenge.cpp
+    src/core/LevelGenerator.cpp
     src/core/Levels.cpp
     src/core/Progress.cpp
 )
