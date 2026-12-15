@@ -92,6 +92,7 @@ private:
     DeliveryResult pendingDeliveryResult_;
     std::optional<ProgressState> pendingPurchase_;
     QString pendingPurchaseItem_;
+    QString pendingPurchaseText_;
     std::optional<ProgressState> pendingEquip_;
     std::optional<SaveData> pendingRunSave_;
 };

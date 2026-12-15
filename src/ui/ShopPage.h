@@ -12,6 +12,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QFrame;
+class QTimer;
 
 namespace ui {
 
@@ -29,9 +30,8 @@ public:
     void showEquipSaveError(const QString& error);
     void clearSaveError();
 
-    /// Free trials; they never change ownership or equipment.
     void playStarPreview();
-    void playTextPreview(const std::string& id);
+    void playTextPreview(const std::string& id, const QString& text);
     void resetPendingTextPurchase();
 
     const ProgressState& progress() const { return progress_; }
@@ -55,6 +55,7 @@ private:
         QPushButton* equip = nullptr;
         QPushButton* trial = nullptr;
         QLineEdit* textEdit = nullptr;
+        QLabel* collection = nullptr;
         FireworksWidget* burstPreview = nullptr;
     };
 
@@ -67,20 +68,31 @@ private:
     void onBuyClicked(const std::string& id);
     QString itemName(const std::string& id) const;
     QString draftText(const std::string& id) const;
+    QString previewText(const std::string& id) const;
     void updateTextPreview();
     void positionOverlay(QFrame* panel);
+    void playTextTrial(const std::string& id);
+    void clearOrdinaryMessage();
+    void setMessageFor(const std::string& sourceId, const QString& text,
+                       bool error);
+    void setSaveError(const QString& text);
+    void refreshCollectionLabel(CardState& card);
 
     ProgressState progress_ = newProgress();
     std::map<std::string, CardState> cards_;
     QLabel* balanceLabel_ = nullptr;
     QFrame* notice_ = nullptr;
     QLabel* messageLabel_ = nullptr;
+    QWidget* retryRow_ = nullptr;
+    QLabel* saveErrorLabel_ = nullptr;
     QPushButton* retryButton_ = nullptr;
     QFrame* textPrompt_ = nullptr;
     QLabel* textPromptLabel_ = nullptr;
     QPushButton* textConfirmButton_ = nullptr;
     QPushButton* textCancelButton_ = nullptr;
     std::string pendingText_, pendingId_;
+    QTimer* messageTimer_ = nullptr;
+    QString messageSource_;
 };
 
 }  // namespace ui

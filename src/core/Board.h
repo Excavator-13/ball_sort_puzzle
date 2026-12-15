@@ -30,6 +30,7 @@ enum class FireworkShape { Default, Circle, Star, Text, Sakura, Letter };
 
 const char* shapeCode(FireworkShape shape);
 std::optional<FireworkShape> shapeFromCode(const std::string& code);
+bool isTextShape(FireworkShape shape);
 
 /// One persisted legal move, used to rebuild the undo stack on load.
 struct MoveRecord {
@@ -45,9 +46,10 @@ struct MoveRecord {
 struct TubeShapeRecord {
     int tube = -1;
     FireworkShape shape = FireworkShape::Default;
+    std::string text;
 
     bool operator==(const TubeShapeRecord& other) const {
-        return tube == other.tube && shape == other.shape;
+        return tube == other.tube && shape == other.shape && text == other.text;
     }
 };
 
@@ -180,10 +182,13 @@ public:
     void resumeClock();
 
     /// Per-firework shape override.  Only a locked (finished) tube accepts one;
-    /// undoing the move that finished it removes just that override.
-    bool setTubeShape(int tubeIndex, FireworkShape shape);
+    /// undoing the move that finished it removes just that override.  Text
+    /// shapes require a non-empty phrase; non-text shapes clear any phrase.
+    bool setTubeShape(int tubeIndex, FireworkShape shape,
+                      const std::string& text = std::string());
     FireworkShape tubeShape(int tubeIndex) const;
     const std::map<int, FireworkShape>& tubeShapes() const { return tubeShapes_; }
+    const std::string& tubeText(int tubeIndex) const;
     int completedTubeFor(Color color) const;
 
     /// Replays a persisted route.  Returns false (and leaves the board at its
@@ -208,6 +213,7 @@ private:
     std::vector<BoardState> history_;
     std::vector<MoveRecord> moves_;
     std::map<int, FireworkShape> tubeShapes_;
+    std::map<int, std::string> tubeTexts_;
     ChallengeOptions challenges_;
     ChallengeClock clock_;
     int selected_ = -1;

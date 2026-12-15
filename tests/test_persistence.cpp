@@ -20,7 +20,7 @@ ProgressState richProgress() {
     state.finalLevelCompleted = true;
     state.ownedItems = {kLampItemId, kStarItemId, kTextItemId};
     state.equippedItems = {kLampItemId, kTextItemId};
-    state.customText = "新年";
+    state.textPhrases[kTextItemId] = {"新年"};
     return state;
 }
 
@@ -71,7 +71,8 @@ private slots:
         auto state = richProgress();
         auto run = richRun();
         auto legacy = progressToJson(state);
-        legacy.remove("letterText");
+        legacy.remove("textPhrases");
+        legacy.insert("customText", "新年");
         auto payload = runToJson(run);
         payload["tubeShapes"] = QJsonArray{QJsonObject{{"tube", 0}, {"shape", "star"}}};
         writeJson(path, {{"version", 3}, {"progress", legacy}, {"run", payload}});
@@ -80,6 +81,7 @@ private slots:
         QVERIFY(old.run && *old.run == run);
         state = evaluatePurchase(state, kLetterItemId, "夏夜").candidate;
         run.tubeShapes.front().shape = FireworkShape::Letter;
+        run.tubeShapes.front().text = "夏夜";
         auto backup = dir.filePath("progress.v3.backup.json");
         QVERIFY(QDir().mkdir(backup));
         QVERIFY(!store.save(SaveData{state, run}));
@@ -105,6 +107,10 @@ private slots:
     void generatorMismatchOnlyDropsGeneratedRun();
     void failedSaveLeavesPreviousFileIntact();
     void retryAfterFailureSucceeds();
+    void version4PhrasesAndRunMigrateWithBackup();
+    void invalidRunTextReferenceOnlyResetsThatTube_data();
+    void invalidRunTextReferenceOnlyResetsThatTube();
+    void textPhraseSaveFailureRetriesOnce();
     void defaultPathIsBesideExecutable();
 };
 
@@ -147,7 +153,9 @@ void PersistenceTest::saveAndLoadRoundTrip() {
 void PersistenceTest::savedJsonIsVersioned() {
     QTemporaryDir dir;
     SaveStore store(dir.filePath(QStringLiteral("progress.json")));
-    QVERIFY(store.save(SaveData{richProgress(), richRun()}));
+    RunSnapshot savedRun = richRun();
+    savedRun.tubeShapes.push_back(TubeShapeRecord{1, FireworkShape::Text, "新年"});
+    QVERIFY(store.save(SaveData{richProgress(), savedRun}));
 
     QFile file(store.filePath());
     QVERIFY(file.open(QIODevice::ReadOnly));
@@ -162,8 +170,15 @@ void PersistenceTest::savedJsonIsVersioned() {
     QVERIFY(progress.value(QStringLiteral("finalLevelCompleted")).toBool());
     QCOMPARE(progress.value(QStringLiteral("ownedItems")).toArray().size(), 3);
     QCOMPARE(progress.value(QStringLiteral("equippedItems")).toArray().size(), 2);
-    QCOMPARE(progress.value(QStringLiteral("customText")).toString(),
+    const QJsonObject phrases =
+        progress.value(QStringLiteral("textPhrases")).toObject();
+    QCOMPARE(phrases.value(QString::fromLatin1(kTextItemId)).toArray().size(), 1);
+    QCOMPARE(phrases.value(QString::fromLatin1(kTextItemId))
+                 .toArray()
+                 .at(0)
+                 .toString(),
              QStringLiteral("新年"));
+    QVERIFY(phrases.contains(QString::fromLatin1(kLetterItemId)));
 
     const QJsonObject run = root.value(QStringLiteral("run")).toObject();
     QCOMPARE(run.value(QStringLiteral("level")).toInt(), 2);
@@ -171,7 +186,13 @@ void PersistenceTest::savedJsonIsVersioned() {
     QVERIFY(run.value(QStringLiteral("locked")).toBool());
     QCOMPARE(run.value(QStringLiteral("elapsedMs")).toInt(), 1234);
     QCOMPARE(run.value(QStringLiteral("moves")).toArray().size(), 2);
-    QCOMPARE(run.value(QStringLiteral("tubeShapes")).toArray().size(), 1);
+    QCOMPARE(run.value(QStringLiteral("tubeShapes")).toArray().size(), 2);
+    const QJsonObject textShape =
+        run.value(QStringLiteral("tubeShapes")).toArray().at(1).toObject();
+    QCOMPARE(textShape.value(QStringLiteral("shape")).toString(),
+             QString::fromLatin1(kTextItemId));
+    QCOMPARE(textShape.value(QStringLiteral("text")).toString(),
+             QStringLiteral("新年"));
 
     file.close();
     QVERIFY(store.save(SaveData{richProgress(), std::nullopt}));
@@ -224,7 +245,7 @@ void PersistenceTest::version2MigrationDependsOnFinalMarker() {
     QCOMPARE(loaded.state.balance, state.balance);
     QVERIFY(ownsItem(loaded.state, kLampItemId));
     QVERIFY(isEquipped(loaded.state, kLampItemId));
-    QCOMPARE(loaded.state.customText, state.customText);
+    QVERIFY(ownsTextPhrase(loaded.state, kTextItemId, "新年"));
 }
 
 void PersistenceTest::version2BackupIsPreservedBeforeV3Save() {
@@ -324,7 +345,7 @@ void PersistenceTest::legacyV1IsMigrated() {
     QVERIFY(ownsStar(loaded.state));
     QVERIFY(isEquipped(loaded.state, kLampItemId));
     QVERIFY(isEquipped(loaded.state, kStarItemId));
-    QVERIFY(loaded.state.customText.empty());
+    QVERIFY(loaded.state.textPhrases.empty());
 }
 
 void PersistenceTest::legacyV1IsBackedUpBeforeV2Save() {
@@ -575,6 +596,229 @@ void PersistenceTest::retryAfterFailureSucceeds() {
     QVERIFY(ownsLamp(loaded.state));
     QVERIFY(loaded.run.has_value());
     QCOMPARE(loaded.run->elapsedMs, 1234);
+}
+
+void PersistenceTest::version4PhrasesAndRunMigrateWithBackup() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+
+    QJsonObject legacyProgress;
+    legacyProgress.insert(QStringLiteral("balance"), 10);
+    legacyProgress.insert(QStringLiteral("maxUnlockedLevel"), 3);
+    legacyProgress.insert(QStringLiteral("finalLevelCompleted"), false);
+    QJsonArray owned;
+    owned.append(QString::fromLatin1(kLampItemId));
+    owned.append(QString::fromLatin1(kTextItemId));
+    owned.append(QString::fromLatin1(kLetterItemId));
+    legacyProgress.insert(QStringLiteral("ownedItems"), owned);
+    QJsonArray equipped;
+    equipped.append(QString::fromLatin1(kLampItemId));
+    equipped.append(QString::fromLatin1(kLetterItemId));
+    legacyProgress.insert(QStringLiteral("equippedItems"), equipped);
+    legacyProgress.insert(QStringLiteral("customText"), QStringLiteral(" 新年 "));
+    legacyProgress.insert(QStringLiteral("letterText"), QStringLiteral("夏夜"));
+
+    RunSnapshot run;
+    run.level = 1;
+    run.type = OrderType::Normal;
+    run.moves = referenceMoves(1, OrderType::Normal);
+    QVERIFY(!run.moves.empty());
+    run.tubeShapes = {TubeShapeRecord{0, FireworkShape::Text},
+                      TubeShapeRecord{1, FireworkShape::Letter}};
+    writeJson(path, QJsonObject{
+                        {QStringLiteral("version"), 4},
+                        {QStringLiteral("progress"), legacyProgress},
+                        {QStringLiteral("run"), runToJson(run)}});
+
+    SaveStore store(path);
+    const SaveLoadResult loaded = store.load();
+    QVERIFY(loaded.ok);
+    QVERIFY(loaded.migratedFromV4);
+    QCOMPARE(loaded.state.version, kSaveVersion);
+    QCOMPARE(loaded.state.balance, 10);
+    QVERIFY(ownsItem(loaded.state, kLampItemId));
+    QVERIFY(ownsItem(loaded.state, kTextItemId));
+    QVERIFY(ownsItem(loaded.state, kLetterItemId));
+    QVERIFY(isEquipped(loaded.state, kLampItemId));
+    QVERIFY(isEquipped(loaded.state, kLetterItemId));
+    QVERIFY(ownsTextPhrase(loaded.state, kTextItemId, "新年"));
+    QVERIFY(ownsTextPhrase(loaded.state, kLetterItemId, "夏夜"));
+    QCOMPARE(textPhrasesFor(loaded.state, kTextItemId).size(), std::size_t(1));
+    QCOMPARE(textPhrasesFor(loaded.state, kLetterItemId).size(), std::size_t(1));
+    QVERIFY(loaded.run.has_value());
+    QCOMPARE(loaded.run->tubeShapes.size(), std::size_t(2));
+    QCOMPARE(loaded.run->tubeShapes[0].text, std::string("新年"));
+    QCOMPARE(loaded.run->tubeShapes[1].text, std::string("夏夜"));
+
+    const QString backup = store.backupFilePathForVersion(4);
+    QVERIFY(!QFile::exists(backup));
+    QVERIFY(QDir().mkdir(backup));
+    QString error;
+    QVERIFY(!store.save(SaveData{loaded.state, loaded.run}, &error));
+    QVERIFY(!error.isEmpty());
+    {
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        const QJsonObject originalRoot =
+            QJsonDocument::fromJson(original.readAll()).object();
+        QCOMPARE(originalRoot.value(QStringLiteral("version")).toInt(), 4);
+    }
+    QVERIFY(QDir().rmdir(backup));
+    QVERIFY2(store.save(SaveData{loaded.state, loaded.run}, &error),
+             qPrintable(error));
+    QVERIFY(QFile::exists(backup));
+    {
+        QFile backupFile(backup);
+        QVERIFY(backupFile.open(QIODevice::ReadOnly));
+        const QJsonObject backupRoot =
+            QJsonDocument::fromJson(backupFile.readAll()).object();
+        QCOMPARE(backupRoot.value(QStringLiteral("version")).toInt(), 4);
+        const QJsonObject backupProgress =
+            backupRoot.value(QStringLiteral("progress")).toObject();
+        QCOMPARE(backupProgress.value(QStringLiteral("customText")).toString(),
+                 QStringLiteral(" 新年 "));
+        QCOMPARE(backupProgress.value(QStringLiteral("letterText")).toString(),
+                 QStringLiteral("夏夜"));
+    }
+
+    SaveStore reader(path);
+    const SaveLoadResult current = reader.load();
+    QVERIFY(current.ok);
+    QVERIFY(!current.migratedFromV4);
+    QCOMPARE(current.state, loaded.state);
+    QVERIFY(current.run && *current.run == *loaded.run);
+    {
+        QFile currentFile(path);
+        QVERIFY(currentFile.open(QIODevice::ReadOnly));
+        const QJsonObject currentRoot =
+            QJsonDocument::fromJson(currentFile.readAll()).object();
+        QCOMPARE(currentRoot.value(QStringLiteral("version")).toInt(), kSaveVersion);
+    }
+}
+
+void PersistenceTest::invalidRunTextReferenceOnlyResetsThatTube_data() {
+    QTest::addColumn<bool>("malformedText");
+    QTest::newRow("unowned-phrase") << false;
+    QTest::newRow("numeric-phrase") << true;
+}
+
+void PersistenceTest::invalidRunTextReferenceOnlyResetsThatTube() {
+    QFETCH(bool, malformedText);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+
+    ProgressState state = newProgress();
+    state.balance = 5;
+    state.maxUnlockedLevel = 2;
+    state.ownedItems = {kTextItemId};
+    state.equippedItems = {kTextItemId};
+    state.textPhrases[kTextItemId] = {"新年"};
+
+    const std::optional<Puzzle> puzzle = makePuzzle(2, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle);
+    RunSnapshot run;
+    run.level = 2;
+    run.type = OrderType::Normal;
+    run.challenges = ChallengeOptions{true, false};
+    run.locked = true;
+    run.elapsedMs = 1234;
+    run.moves = referenceMoves(2, OrderType::Normal);
+    QVERIFY(session.replayMoves(run.moves));
+    QVERIFY(session.isSolved());
+    std::vector<int> tubes;
+    for (Color color : session.completionOrder()) {
+        const int tube = session.completedTubeFor(color);
+        QVERIFY(tube >= 0);
+        tubes.push_back(tube);
+    }
+    QVERIFY(tubes.size() >= 3);
+    run.tubeShapes = {
+        TubeShapeRecord{tubes[0], FireworkShape::Text, "新年"},
+        TubeShapeRecord{tubes[1], FireworkShape::Text, "未购短句"},
+        TubeShapeRecord{tubes[2], FireworkShape::Letter, "夏夜"}};
+    QJsonObject runObject = runToJson(run);
+    if (malformedText) {
+        QJsonArray shapes = runObject.value(QStringLiteral("tubeShapes")).toArray();
+        QJsonObject shape = shapes.at(1).toObject();
+        shape.insert(QStringLiteral("text"), 42);
+        shapes.replace(1, shape);
+        runObject.insert(QStringLiteral("tubeShapes"), shapes);
+    }
+    writeJson(path, QJsonObject{
+                        {QStringLiteral("version"), kSaveVersion},
+                        {QStringLiteral("generatorVersion"), kLevelGeneratorVersion},
+                        {QStringLiteral("progress"), progressToJson(state)},
+                        {QStringLiteral("run"), runObject}});
+
+    const SaveLoadResult loaded = SaveStore(path).load();
+    QVERIFY(loaded.ok);
+    QVERIFY(!loaded.runDiscarded);
+    QVERIFY(loaded.run.has_value());
+    QCOMPARE(loaded.run->level, 2);
+    QCOMPARE(loaded.run->moves, run.moves);
+    QCOMPARE(loaded.run->challenges, run.challenges);
+    QCOMPARE(loaded.run->locked, run.locked);
+    QCOMPARE(loaded.run->elapsedMs, run.elapsedMs);
+    QCOMPARE(loaded.run->tubeShapes.size(), std::size_t(1));
+    QCOMPARE(loaded.run->tubeShapes[0].tube, tubes[0]);
+    QCOMPARE(loaded.run->tubeShapes[0].shape, FireworkShape::Text);
+    QCOMPARE(loaded.run->tubeShapes[0].text, std::string("新年"));
+    QCOMPARE(loaded.state, state);
+
+    SortingSession restored(*puzzle);
+    QVERIFY(restored.restoreRun(*loaded.run));
+    QVERIFY(restored.isSolved());
+    QCOMPARE(restored.snapshot(), *loaded.run);
+    QCOMPARE(restored.tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(restored.tubeText(tubes[0]), std::string("新年"));
+    QCOMPARE(restored.tubeShape(tubes[1]), FireworkShape::Default);
+    QCOMPARE(restored.tubeShape(tubes[2]), FireworkShape::Default);
+}
+
+void PersistenceTest::textPhraseSaveFailureRetriesOnce() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    SaveStore store(path);
+
+    ProgressState state = newProgress();
+    state.balance = 90;
+    state.ownedItems = {kTextItemId};
+    state.equippedItems = {kTextItemId};
+    state.textPhrases[kTextItemId] = {"新年"};
+    QVERIFY(store.save(SaveData{state, std::nullopt}));
+
+    const PurchaseEvaluation bought =
+        evaluatePurchase(state, kTextItemId, "夏夜");
+    QVERIFY(bought.ok());
+    QCOMPARE(bought.candidate.balance, 45);
+    QVERIFY(ownsTextPhrase(bought.candidate, kTextItemId, "夏夜"));
+
+    store.setWriteFailureForTesting(true);
+    QString error;
+    QVERIFY(!store.save(SaveData{bought.candidate, std::nullopt}, &error));
+    QVERIFY(!error.isEmpty());
+    const SaveLoadResult afterFailure = SaveStore(path).load();
+    QVERIFY(afterFailure.ok);
+    QCOMPARE(afterFailure.state, state);
+    QVERIFY(!ownsTextPhrase(afterFailure.state, kTextItemId, "夏夜"));
+
+    store.setWriteFailureForTesting(false);
+    QVERIFY2(store.save(SaveData{bought.candidate, std::nullopt}, &error),
+             qPrintable(error));
+    const SaveLoadResult loaded = SaveStore(path).load();
+    QVERIFY(loaded.ok);
+    QCOMPARE(loaded.state.balance, 45);
+    QVERIFY(ownsTextPhrase(loaded.state, kTextItemId, "新年"));
+    QVERIFY(ownsTextPhrase(loaded.state, kTextItemId, "夏夜"));
+    QCOMPARE(textPhrasesFor(loaded.state, kTextItemId).size(), std::size_t(2));
+
+    // Saving the same pending candidate again cannot charge a second time.
+    QVERIFY(store.save(SaveData{bought.candidate, std::nullopt}));
+    QCOMPARE(SaveStore(path).load().state.balance, 45);
 }
 
 void PersistenceTest::defaultPathIsBesideExecutable() {

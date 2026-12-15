@@ -31,16 +31,16 @@ class SortingPage : public QWidget {
 public:
     struct Loadout {
         bool sakura = false, sakuraEquipped = false, letter = false, letterFirst = false;
-        QString letterText;
         bool starOwned = false;
         bool starEquipped = false;
         bool textOwned = false;
-        QString customText;
+        std::map<std::string, std::vector<std::string>> textPhrases;
 
         FireworkShape defaultShape() const {
             if (sakuraEquipped) return FireworkShape::Sakura;
             return starEquipped ? FireworkShape::Star : FireworkShape::Circle;
         }
+        const std::vector<std::string>& phrasesFor(const std::string& id) const;
     };
 
     explicit SortingPage(QWidget* parent = nullptr);

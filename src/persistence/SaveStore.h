@@ -17,6 +17,7 @@ struct SaveLoadResult {
     bool existed = false;
     bool migratedFromV1 = false;
     bool migratedFromV2 = false;
+    bool migratedFromV4 = false;
     bool runDiscarded = false;
     QString error;
 
@@ -33,8 +34,8 @@ struct SaveData {
 /// Versioned JSON save of the out-of-run state plus the resumable current run.
 /// Saves are written to a QSaveFile and committed atomically; callers replace
 /// their in-memory state only after save() reports success.  The first write
-/// over a version-1 or version-2 file keeps a copy next to it as
-/// `*.v1.backup.json` / `*.v2.backup.json`.
+/// over an older-version file keeps a copy next to it as
+/// `*.vN.backup.json`.
 class SaveStore {
 public:
     explicit SaveStore(QString filePath = QString());

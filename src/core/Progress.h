@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -8,7 +9,7 @@
 
 namespace fireworks {
 
-constexpr int kSaveVersion = 4;
+constexpr int kSaveVersion = 5;
 
 constexpr const char* kLampItemId = "workbench_lamp";
 constexpr const char* kStarItemId = "star_firework";
@@ -40,14 +41,15 @@ const std::vector<ShopItem>& shopItems();
 const ShopItem* findShopItem(const std::string& id);
 bool isShapeItem(const std::string& id);
 bool isKnownItem(const std::string& id);
+bool isTextItem(const std::string& id);
 
 struct ProgressState {
     int version = kSaveVersion;
     std::int64_t balance = 0;
     std::set<std::string> ownedItems;
     std::set<std::string> equippedItems;
-    std::string customText;
-    std::string letterText;
+    /// Ordered, de-duplicated phrase collections per text style item id.
+    std::map<std::string, std::vector<std::string>> textPhrases;
     int maxUnlockedLevel = 1;
     bool finalLevelCompleted = false;
 
@@ -79,11 +81,18 @@ enum class TextValidation {
 /// whitespace-only text is rejected).
 TextValidation validateCustomText(const std::string& text);
 int customTextLength(const std::string& text);
+/// Removes leading/trailing Unicode whitespace while preserving the phrase.
+std::string trimCustomText(const std::string& text);
+const std::vector<std::string>& textPhrasesFor(const ProgressState& state,
+                                               const std::string& itemId);
+bool ownsTextPhrase(const ProgressState& state, const std::string& itemId,
+                    const std::string& phrase);
 
 enum class PurchaseError {
     None,
     UnknownItem,
     AlreadyOwned,
+    AlreadyCollected,
     InsufficientFunds,
     InvalidText,
 };

@@ -30,6 +30,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <algorithm>
 #include <functional>
 #include <set>
 
@@ -122,11 +123,26 @@ void setChallenge(MainWindow& window, const char* objectName, bool checked) {
     QTest::qWait(40);
 }
 
-void chooseShape(QPushButton* badge, FireworkShape shape) {
+void chooseShape(QPushButton* badge, FireworkShape shape,
+                 const QString& phrase = QString()) {
     badge->click();
     auto* choice = badge->findChild<QPushButton*>(QString("choice%1").arg(int(shape)));
     QVERIFY(choice && choice->isVisible());
     choice->click();
+    if (isTextShape(shape)) {
+        QPushButton* chosen = nullptr;
+        for (QPushButton* candidate :
+             badge->findChildren<QPushButton*>(
+                 QRegularExpression("^phraseButton\\d+$"))) {
+            if (candidate->isVisible() &&
+                (phrase.isEmpty() || candidate->text() == phrase)) {
+                chosen = candidate;
+                break;
+            }
+        }
+        QVERIFY2(chosen != nullptr, qPrintable(shapeName(shape)));
+        chosen->click();
+    }
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
@@ -154,7 +170,7 @@ ProgressState gearedProgress(int level = 1) {
     state.ownedItems = {kLampItemId, kWoodItemId, kStarItemId, kTextItemId,
                         kWrapperItemId, kLakeItemId};
     state.equippedItems = state.ownedItems;
-    state.customText = "烟花";
+    state.textPhrases[kTextItemId] = {"烟花"};
     return state;
 }
 
@@ -282,6 +298,14 @@ private slots:
     void tenTubeEightColorShowAndShapeControls();
     void generatedHighLevelDeliveryUnlocksNext_data();
     void generatedHighLevelDeliveryUnlocksNext();
+    void textDraftsCollectionsAndRetry();
+    void shopTransientErrorsAndPrompts();
+    void shopDraftErrorDuringRetry_data();
+    void shopDraftErrorDuringRetry();
+    void sixCategoryTabsStayDarkInBothThemes();
+    void abandonKeepsHistoryLayoutAndRetry();
+    void palettePhraseListAndBatchActions();
+    void deliveryFreezesPerTubePhrasesAndReplay();
 };
 
 void UiWalkthroughTest::startupOpensWorkbenchWithLevelOne() {
@@ -698,7 +722,8 @@ void UiWalkthroughTest::abandonNeedsConfirmation() {
     QVERIFY(!window.hasUnfinishedRun());
     QCOMPARE(window.progress().balance, 0);
     QCOMPARE(window.progress().maxUnlockedLevel, 1);
-    QVERIFY(labelText(window, "deskMessage").contains(QStringLiteral("已放弃")));
+    QVERIFY(!labelText(window, "deskMessage").contains(QStringLiteral("已放弃")));
+    QVERIFY(!isVisible(window, "deskMessage"));
 
     clickButton(window, "acceptLevel1");
     QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
@@ -1222,7 +1247,7 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
     QCOMPARE(window.progress().balance, 100);
     QVERIFY(!ownsItem(window.progress(), kTextItemId));
     QVERIFY(!isEquipped(window.progress(), kTextItemId));
-    QVERIFY(labelText(window, "shopMessage").contains(QStringLiteral("购买未保存")));
+    QVERIFY(labelText(window, "shopSaveError").contains(QStringLiteral("购买未保存")));
     QVERIFY(findButton(window, "shopRetryButton")->isVisible());
     verifyGrid();
 
@@ -1369,9 +1394,10 @@ void UiWalkthroughTest::customTextValidationAndCrossRunUse() {
     QCOMPARE(window.progress().balance, 55);
     QVERIFY(ownsItem(window.progress(), kTextItemId));
     QVERIFY(isEquipped(window.progress(), kTextItemId));
-    QCOMPARE(QString::fromStdString(window.progress().customText), QStringLiteral("新年"));
-    QVERIFY(!edit->isEnabled());
+    QVERIFY(ownsTextPhrase(window.progress(), kTextItemId, "新年"));
+    QVERIFY(edit->isEnabled());
     QCOMPARE(edit->text(), QStringLiteral("新年"));
+    QVERIFY(labelText(window, "customTextsLabel").contains(QStringLiteral("新年")));
     saveScreenshot(&window, QStringLiteral("16-custom-text-bought"));
 
     clickButton(window, "shopBackButton");
@@ -1410,7 +1436,7 @@ void UiWalkthroughTest::customTextValidationAndCrossRunUse() {
         QStringLiteral("shapeBadge%1").arg(greenTube));
     QVERIFY(greenCombo != nullptr);
     QVERIFY(!greenCombo->icon().isNull());
-    QCOMPARE(QString::fromStdString(window.progress().customText), QStringLiteral("新年"));
+    QVERIFY(ownsTextPhrase(window.progress(), kTextItemId, "新年"));
 }
 
 void UiWalkthroughTest::equipmentChangesApplyAndRevert() {
@@ -1619,7 +1645,9 @@ void UiWalkthroughTest::resumeAfterRestartRestoresRun() {
     QVERIFY(restored.sortingPage()->board()->lampOwned());
     QVERIFY(restored.sortingPage()->board()->woodOwned());
     QVERIFY(restored.sortingPage()->loadout().textOwned);
-    QCOMPARE(restored.sortingPage()->loadout().customText, QStringLiteral("烟花"));
+    QCOMPARE(QString::fromStdString(
+                 restored.sortingPage()->loadout().phrasesFor(kTextItemId).front()),
+             QStringLiteral("烟花"));
     saveScreenshot(&restored, QStringLiteral("19-resumed-run"));
 
     reloadedClock.advance(1000);
@@ -1925,7 +1953,8 @@ void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
         clickButton(window, "confirmTextPurchaseButton");
         QVERIFY2(ownsItem(window.progress(), kLetterItemId),
                  qPrintable(labelText(window, "shopMessage")));
-        QCOMPARE(window.progress().letterText, phrase.toStdString());
+        QVERIFY(ownsTextPhrase(window.progress(), kLetterItemId,
+                               phrase.toStdString()));
         clickButton(window, "shopBackButton");
     }
     solveLevelOne(window);
@@ -2519,6 +2548,839 @@ void UiWalkthroughTest::generatedHighLevelDeliveryUnlocksNext() {
     QCOMPARE(restored.session()->puzzle().level, nextLevel);
     QCOMPARE(restored.session()->puzzle().initialTubes,
              window.session()->puzzle().initialTubes);
+}
+
+void UiWalkthroughTest::textDraftsCollectionsAndRetry() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.balance = 135;
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    QTest::qWait(150);
+    clickButton(window, "sortingShopButton");
+    auto* tabs = window.findChild<QTabBar*>(QStringLiteral("shopCategories"));
+    QVERIFY(tabs != nullptr);
+    tabs->setCurrentIndex(5);
+    QTest::qWait(50);
+
+    auto* customEdit =
+        window.findChild<QLineEdit*>(QStringLiteral("customTextEdit"));
+    auto* letterEdit =
+        window.findChild<QLineEdit*>(QStringLiteral("letterTextEdit"));
+    QVERIFY(customEdit != nullptr && letterEdit != nullptr);
+    QVERIFY(customEdit->isEnabled());
+    QVERIFY(letterEdit->isEnabled());
+
+    customEdit->setText(QStringLiteral("新年"));
+    clickButton(window, "previewTextButton");
+    QTest::qWait(80);
+    auto* preview =
+        window.findChild<FireworksWidget*>(QStringLiteral("textPreviewWidget"));
+    QVERIFY(preview != nullptr);
+    QVERIFY(preview->isPlaying());
+    QCOMPARE(preview->arrangement().shots.front().text, QStringLiteral("新年"));
+    QCOMPARE(window.progress().balance, 135);
+    QVERIFY(textPhrasesFor(window.progress(), kTextItemId).empty());
+
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
+    const QString prompt =
+        labelText(window, "textPurchasePromptLabel");
+    QVERIFY2(prompt.contains(QStringLiteral("定制文字烟花")),
+             qPrintable(prompt));
+    QVERIFY2(prompt.contains(QStringLiteral("新年")), qPrintable(prompt));
+    QVERIFY2(prompt.contains(QStringLiteral("¥45")), qPrintable(prompt));
+    clickButton(window, "cancelTextPurchaseButton");
+    QVERIFY(!isVisible(window, "textPurchasePrompt"));
+    QCOMPARE(window.progress().balance, 135);
+    QVERIFY(!ownsItem(window.progress(), kTextItemId));
+    QVERIFY(textPhrasesFor(window.progress(), kTextItemId).empty());
+
+    // A failed save keeps the candidate pending; retrying twice still charges once.
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
+    window.saveStore()->setWriteFailureForTesting(true);
+    clickButton(window, "confirmTextPurchaseButton");
+    QTest::qWait(100);
+    QCOMPARE(window.progress().balance, 135);
+    QVERIFY(!ownsItem(window.progress(), kTextItemId));
+    QVERIFY(textPhrasesFor(window.progress(), kTextItemId).empty());
+    QVERIFY(isVisible(window, "shopRetryButton"));
+    QVERIFY(labelText(window, "shopSaveError").contains(QStringLiteral("购买未保存")));
+
+    clickButton(window, "shopRetryButton");
+    QTest::qWait(80);
+    QCOMPARE(window.progress().balance, 135);
+    QVERIFY(!ownsItem(window.progress(), kTextItemId));
+    QVERIFY(isVisible(window, "shopRetryButton"));
+
+    window.saveStore()->setWriteFailureForTesting(false);
+    clickButton(window, "shopRetryButton");
+    QTest::qWait(150);
+    QCOMPARE(window.progress().balance, 90);
+    QVERIFY(ownsItem(window.progress(), kTextItemId));
+    QVERIFY(isEquipped(window.progress(), kTextItemId));
+    QVERIFY(textPhrasesFor(window.progress(), kTextItemId) ==
+            std::vector<std::string>{"新年"});
+    QVERIFY(!isVisible(window, "shopRetryButton"));
+    QVERIFY(customEdit->isEnabled());
+    QVERIFY(labelText(window, "customTextsLabel").contains(QStringLiteral("新年")));
+
+    customEdit->setText(QStringLiteral("夏夜"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
+    clickButton(window, "confirmTextPurchaseButton");
+    QTest::qWait(150);
+    QCOMPARE(window.progress().balance, 45);
+    QVERIFY(textPhrasesFor(window.progress(), kTextItemId) ==
+            (std::vector<std::string>{"新年", "夏夜"}));
+    QVERIFY(labelText(window, "customTextsLabel").contains(QStringLiteral("夏夜")));
+
+    letterEdit->setText(QStringLiteral("新年"));
+    clickButton(window, "buyLetterButton");
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
+    QVERIFY(labelText(window, "textPurchasePromptLabel")
+                .contains(QStringLiteral("花笺寄语")));
+    clickButton(window, "confirmTextPurchaseButton");
+    QTest::qWait(150);
+    QCOMPARE(window.progress().balance, 0);
+    QVERIFY(ownsItem(window.progress(), kLetterItemId));
+    QVERIFY(isEquipped(window.progress(), kLetterItemId));
+    QVERIFY(!isEquipped(window.progress(), kTextItemId));
+    QVERIFY(textPhrasesFor(window.progress(), kLetterItemId) ==
+            std::vector<std::string>{"新年"});
+    QVERIFY(textPhrasesFor(window.progress(), kTextItemId) ==
+            (std::vector<std::string>{"新年", "夏夜"}));
+    QCOMPARE(labelText(window, "textStatusLabel"), QStringLiteral("已卸下"));
+    QCOMPARE(labelText(window, "letterStatusLabel"), QStringLiteral("已装备"));
+    QVERIFY(labelText(window, "letterTextsLabel").contains(QStringLiteral("新年")));
+
+    // A collected phrase is reported before any balance check and stays free.
+    customEdit->setText(QStringLiteral(" 新年 "));
+    clickButton(window, "buyTextButton");
+    QTest::qWait(60);
+    QVERIFY(!isVisible(window, "textPurchasePrompt"));
+    QVERIFY2(labelText(window, "shopMessage").contains(QStringLiteral("已收藏")),
+             qPrintable(QStringLiteral("message=[%1] visible=%2")
+                            .arg(labelText(window, "shopMessage"))
+                            .arg(isVisible(window, "shopMessage"))));
+    QCOMPARE(window.progress().balance, 0);
+    QCOMPARE(textPhrasesFor(window.progress(), kTextItemId).size(), std::size_t(2));
+
+    const SaveLoadResult loaded = SaveStore(path).load();
+    QVERIFY(loaded.ok);
+    QCOMPARE(loaded.state.balance, 0);
+    QVERIFY(ownsTextPhrase(loaded.state, kTextItemId, "新年"));
+    QVERIFY(ownsTextPhrase(loaded.state, kTextItemId, "夏夜"));
+    QVERIFY(ownsTextPhrase(loaded.state, kLetterItemId, "新年"));
+    QVERIFY(loaded.run.has_value());
+
+    window.close();
+    QTest::qWait(100);
+    MainWindow restored(std::make_unique<SaveStore>(path));
+    restored.resize(1180, 820);
+    restored.show();
+    QTest::qWait(150);
+    QCOMPARE(restored.progress().balance, 0);
+    QVERIFY(restored.sortingPage()->loadout().textOwned);
+    QVERIFY(restored.sortingPage()->loadout().letter);
+    QCOMPARE(restored.sortingPage()->loadout().phrasesFor(kTextItemId).size(),
+             std::size_t(2));
+    QCOMPARE(restored.sortingPage()->loadout().phrasesFor(kLetterItemId).size(),
+             std::size_t(1));
+}
+
+void UiWalkthroughTest::shopTransientErrorsAndPrompts() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.balance = 100;
+    seeded.ownedItems = {kLampItemId};
+    seeded.equippedItems = {kLampItemId};
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    QTest::qWait(150);
+    clickButton(window, "sortingShopButton");
+    auto* tabs = window.findChild<QTabBar*>(QStringLiteral("shopCategories"));
+    QVERIFY(tabs != nullptr);
+    tabs->setCurrentIndex(5);
+    QTest::qWait(50);
+    auto* customEdit =
+        window.findChild<QLineEdit*>(QStringLiteral("customTextEdit"));
+    auto* letterEdit =
+        window.findChild<QLineEdit*>(QStringLiteral("letterTextEdit"));
+    QVERIFY(customEdit != nullptr && letterEdit != nullptr);
+    QVERIFY(customEdit->toolTip().isEmpty());
+    QVERIFY(letterEdit->toolTip().isEmpty());
+    QCOMPARE(customEdit->placeholderText(), QStringLiteral("1–6 字"));
+    QCOMPARE(letterEdit->placeholderText(), QStringLiteral("1–6 字"));
+
+    customEdit->setText(QStringLiteral("七彩烟花超长句"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "shopMessage"));
+    QVERIFY(labelText(window, "shopMessage").contains(QStringLiteral("最多 6")));
+    customEdit->setFocus();
+    QTest::keyClick(customEdit, Qt::Key_Backspace);
+    QTest::qWait(60);
+    QVERIFY(!isVisible(window, "shopMessage"));
+    QVERIFY(labelText(window, "shopMessage").isEmpty());
+
+    // Ordinary errors disappear on their own after three seconds.
+    customEdit->setText(QStringLiteral("七彩烟花超长句"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "shopMessage"));
+    QTest::qWait(3200);
+    QVERIFY(!isVisible(window, "shopMessage"));
+
+    // Showing a confirmation prompt stops the old error timer; the prompt stays.
+    customEdit->setText(QStringLiteral("七彩烟花超长句"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "shopMessage"));
+    customEdit->setText(QStringLiteral("通知"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
+    QTest::qWait(3200);
+    QVERIFY(isVisible(window, "textPurchasePrompt"));
+    clickButton(window, "cancelTextPurchaseButton");
+    QVERIFY(!isVisible(window, "textPurchasePrompt"));
+
+    // Starting from an ordinary error, a failed equip save must keep its retry
+    // entry even after the old error's three seconds have elapsed.
+    customEdit->setText(QStringLiteral("七彩烟花超长句"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "shopMessage"));
+    tabs->setCurrentIndex(0);
+    QTest::qWait(20);
+    window.saveStore()->setWriteFailureForTesting(true);
+    clickButton(window, "toggleLampButton");
+    QTest::qWait(100);
+    QVERIFY(isVisible(window, "shopRetryButton"));
+    QVERIFY(labelText(window, "shopSaveError").contains(QStringLiteral("换装未保存")));
+    QTest::qWait(3200);
+    QVERIFY(isVisible(window, "shopRetryButton"));
+    QVERIFY(labelText(window, "shopSaveError").contains(QStringLiteral("换装未保存")));
+    window.saveStore()->setWriteFailureForTesting(false);
+    clickButton(window, "shopRetryButton");
+    QTest::qWait(120);
+    QVERIFY(!isVisible(window, "shopRetryButton"));
+    QVERIFY(!isEquipped(window.progress(), kLampItemId));
+}
+
+void UiWalkthroughTest::shopDraftErrorDuringRetry_data() {
+    QTest::addColumn<bool>("editDraft");
+    QTest::newRow("clears-on-edit") << true;
+    QTest::newRow("expires-without-edit") << false;
+}
+
+void UiWalkthroughTest::shopDraftErrorDuringRetry() {
+    QFETCH(bool, editDraft);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.balance = 90;
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    clickButton(window, "sortingShopButton");
+    auto* tabs = window.findChild<QTabBar*>(QStringLiteral("shopCategories"));
+    QVERIFY(tabs != nullptr);
+    tabs->setCurrentIndex(5);
+    auto* draft = window.findChild<QLineEdit*>(QStringLiteral("customTextEdit"));
+    auto* preview = window.findChild<FireworksWidget*>(QStringLiteral("textPreviewWidget"));
+    auto* retry = findButton(window, "shopRetryButton");
+    QVERIFY(draft != nullptr && preview != nullptr && retry != nullptr);
+
+    draft->setText(QStringLiteral("新年"));
+    clickButton(window, "buyTextButton");
+    window.saveStore()->setWriteFailureForTesting(true);
+    clickButton(window, "confirmTextPurchaseButton");
+    QVERIFY(retry->isVisible() && retry->isEnabled());
+    QCOMPARE(window.progress().balance, 90);
+    const QString retryMessage = labelText(window, "shopSaveError");
+    QVERIFY(retryMessage.contains(QStringLiteral("购买未保存")));
+
+    draft->setText(QStringLiteral("七彩烟花超长短句"));
+    clickButton(window, "buyTextButton");
+    QVERIFY(isVisible(window, "shopMessage"));
+    QVERIFY(labelText(window, "shopMessage").contains(QStringLiteral("最多 6")));
+    QVERIFY(retry->isVisible() && retry->isEnabled());
+    QVERIFY(isVisible(window, "shopSaveError"));
+    QCOMPARE(labelText(window, "shopSaveError"), retryMessage);
+
+    if (editDraft) {
+        draft->setFocus();
+        QTest::keyClick(draft, Qt::Key_Backspace);
+        QVERIFY(!isVisible(window, "shopMessage"));
+    } else {
+        QTest::qWait(2700);
+        QVERIFY(isVisible(window, "shopMessage"));
+        QTRY_VERIFY_WITH_TIMEOUT(!isVisible(window, "shopMessage"), 700);
+    }
+    QVERIFY(retry->isVisible() && retry->isEnabled());
+    QVERIFY(isVisible(window, "shopSaveError"));
+    QCOMPARE(labelText(window, "shopSaveError"), retryMessage);
+
+    window.saveStore()->setWriteFailureForTesting(false);
+    clickButton(window, "shopRetryButton");
+    QCOMPARE(window.progress().balance, 45);
+    QCOMPARE(textPhrasesFor(window.progress(), kTextItemId),
+             std::vector<std::string>{"新年"});
+    QVERIFY(!retry->isVisible());
+    QVERIFY(!isVisible(window, "shopSaveError"));
+    QVERIFY(!isVisible(window, "shopMessage"));
+    QVERIFY(preview->isPlaying());
+    QCOMPARE(preview->arrangement().shots.front().text, QStringLiteral("新年"));
+    const SaveLoadResult loaded = SaveStore(path).load();
+    QVERIFY(loaded.ok);
+    QCOMPARE(loaded.state, window.progress());
+}
+
+void UiWalkthroughTest::sixCategoryTabsStayDarkInBothThemes() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.balance = 100;
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    QTest::qWait(150);
+    clickButton(window, "sortingShopButton");
+    auto* tabs = window.findChild<QTabBar*>(QStringLiteral("shopCategories"));
+    QVERIFY(tabs != nullptr);
+    QCOMPARE(tabs->count(), 6);
+    const QStringList expected = {QStringLiteral("灯饰"), QStringLiteral("工作台"),
+                                  QStringLiteral("筒纸"), QStringLiteral("形状"),
+                                  QStringLiteral("场景"), QStringLiteral("文字")};
+    for (int index = 0; index < expected.size(); ++index) {
+        QCOMPARE(tabs->tabText(index), expected[index]);
+    }
+
+    const auto darkRatio = [](const QImage& image) {
+        int dark = 0;
+        int total = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor color = image.pixelColor(x, y);
+                if (color.alpha() < 128) {
+                    continue;
+                }
+                ++total;
+                const int brightest =
+                    std::max({color.red(), color.green(), color.blue()});
+                if (brightest < 120) {
+                    ++dark;
+                }
+            }
+        }
+        return total == 0 ? 0.0 : static_cast<double>(dark) / total;
+    };
+    const QPalette original = window.palette();
+    for (const bool light : {true, false}) {
+        QPalette palette;
+        palette.setColor(QPalette::Window,
+                         light ? QColor(Qt::white) : QColor(24, 24, 24));
+        palette.setColor(QPalette::WindowText,
+                         light ? QColor(Qt::black) : QColor(Qt::white));
+        palette.setColor(QPalette::Base,
+                         light ? QColor(Qt::white) : QColor(32, 32, 32));
+        palette.setColor(QPalette::Text, light ? Qt::black : Qt::white);
+        palette.setColor(QPalette::Button, light ? QColor(235, 235, 235)
+                                                 : QColor(40, 40, 40));
+        palette.setColor(QPalette::ButtonText, light ? Qt::black : Qt::white);
+        window.setPalette(palette);
+        tabs->setCurrentIndex(5);
+        QTest::qWait(80);
+        saveScreenshot(&window,
+                       light ? QStringLiteral("shop-tabs-light")
+                             : QStringLiteral("shop-tabs-dark"));
+        saveScreenshot(tabs,
+                       light ? QStringLiteral("shop-tabs-bar-light")
+                             : QStringLiteral("shop-tabs-bar-dark"));
+
+        for (int selected = 0; selected < 6; ++selected) {
+            tabs->setCurrentIndex(selected);
+            QTest::qWait(30);
+            for (int index = 0; index < 6; ++index) {
+                const QRect rect = tabs->tabRect(index);
+                const QImage image = tabs->grab(rect).toImage();
+                QVERIFY2(darkRatio(image) > 0.5,
+                         qPrintable(QStringLiteral("tab %1 selected %2 light %3")
+                                        .arg(index)
+                                        .arg(selected)
+                                        .arg(light)));
+            }
+            const QRect selectedRect = tabs->tabRect(selected);
+            const QImage selectedImage = tabs->grab(selectedRect).toImage();
+            bool marker = false;
+            for (int y = std::max(0, selectedImage.height() - 4);
+                 y < selectedImage.height(); ++y) {
+                for (int x = 0; x < selectedImage.width(); ++x) {
+                    const QColor color = selectedImage.pixelColor(x, y);
+                    if (color.red() > 190 && color.green() > 120 &&
+                        color.blue() < 170 && color.red() > color.blue() + 40) {
+                        marker = true;
+                    }
+                }
+            }
+            QVERIFY2(marker, qPrintable(QStringLiteral("selected marker %1")
+                                            .arg(selected)));
+
+            const QRect hoverRect = tabs->tabRect((selected + 1) % 6);
+            QTest::mouseMove(tabs, hoverRect.center());
+            QTest::qWait(30);
+            QVERIFY2(darkRatio(tabs->grab(hoverRect).toImage()) > 0.5,
+                     qPrintable(QStringLiteral("hover tab light %1").arg(light)));
+        }
+    }
+    window.setPalette(original);
+}
+
+void UiWalkthroughTest::abandonKeepsHistoryLayoutAndRetry() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.maxUnlockedLevel = 6;
+    RunSnapshot run;
+    run.level = 1;
+    run.type = OrderType::Normal;
+    seedSave(path, seeded, run);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(1180, 820);
+    window.show();
+    QTest::qWait(150);
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+    QVERIFY(window.hasUnfinishedRun());
+
+    clickButton(window, "historyButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("deskPage"));
+    QVERIFY(!isVisible(window, "deskMessage"));
+    clickButton(window, "deskBackButton");
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+
+    clickButton(window, "abandonButton");
+    QVERIFY(isVisible(window, "abandonPrompt"));
+    clickButton(window, "abandonCancelButton");
+    QVERIFY(!isVisible(window, "abandonPrompt"));
+    QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+    QVERIFY(window.hasUnfinishedRun());
+    QCOMPARE(window.progress().balance, seeded.balance);
+
+    window.saveStore()->setWriteFailureForTesting(true);
+    clickButton(window, "abandonButton");
+    clickButton(window, "abandonConfirmButton");
+    QTest::qWait(100);
+    QCOMPARE(window.currentPageName(), QStringLiteral("deskPage"));
+    QVERIFY(!window.hasUnfinishedRun());
+    QCOMPARE(window.progress().balance, seeded.balance);
+    QCOMPARE(window.progress().maxUnlockedLevel, seeded.maxUnlockedLevel);
+    QVERIFY(!isVisible(window, "deskMessage"));
+    QVERIFY(!labelText(window, "deskMessage").contains(QStringLiteral("已放弃")));
+    QVERIFY(isVisible(window, "deskSaveError"));
+    QVERIFY(findButton(window, "deskRetryButton")->isVisible());
+
+    window.saveStore()->setWriteFailureForTesting(false);
+    clickButton(window, "deskRetryButton");
+    QTest::qWait(120);
+    QVERIFY(!isVisible(window, "deskSaveError"));
+    QVERIFY(!findButton(window, "deskRetryButton")->isVisible());
+    QVERIFY(!isVisible(window, "deskMessage"));
+
+    const QStringList historyNames = {
+        QStringLiteral("historyScroll"), QStringLiteral("historyPrevButton"),
+        QStringLiteral("historyNextButton"), QStringLiteral("historyPageLabel"),
+        QStringLiteral("historyJumpEdit"), QStringLiteral("historyJumpButton"),
+        QStringLiteral("acceptLevel1"), QStringLiteral("acceptLevel6")};
+    const auto capture = [&historyNames](OrderDeskPage* page) {
+        std::vector<QRect> rects;
+        for (const QString& name : historyNames) {
+            QWidget* widget = page->findChild<QWidget*>(name);
+            if (widget == nullptr) {
+                return std::vector<QRect>();
+            }
+            rects.push_back(
+                QRect(widget->mapTo(page, QPoint(0, 0)), widget->size()));
+        }
+        return rects;
+    };
+
+    OrderDeskPage baseline;
+    baseline.resize(window.deskPage()->size());
+    baseline.setProgress(window.progress());
+    baseline.setCurrentRun(0, false);
+    baseline.show();
+    QTest::qWait(120);
+    const std::vector<QRect> expected = capture(&baseline);
+    QCOMPARE(expected.size(), historyNames.size());
+    const std::vector<QRect> actual = capture(window.deskPage());
+    QCOMPARE(actual.size(), expected.size());
+    for (int index = 0; index < expected.size(); ++index) {
+        QVERIFY2(actual[index] == expected[index],
+                 qPrintable(QStringLiteral("history widget %1 moved from %2,%3 %4x%5 to %6,%7 %8x%9")
+                                .arg(historyNames[index])
+                                .arg(expected[index].x())
+                                .arg(expected[index].y())
+                                .arg(expected[index].width())
+                                .arg(expected[index].height())
+                                .arg(actual[index].x())
+                                .arg(actual[index].y())
+                                .arg(actual[index].width())
+                                .arg(actual[index].height())));
+    }
+    saveScreenshot(&window, QStringLiteral("33-abandon-history-layout"));
+}
+
+void UiWalkthroughTest::palettePhraseListAndBatchActions() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.maxUnlockedLevel = 3;
+    seeded.balance = 0;
+    seeded.ownedItems = {kStarItemId, kSakuraItemId, kTextItemId, kLetterItemId};
+    seeded.equippedItems = {kStarItemId, kTextItemId};
+    std::vector<std::string> phrases;
+    for (int index = 1; index <= 20; ++index) {
+        phrases.push_back(std::string("短句") + (index < 10 ? "0" : "") +
+                          std::to_string(index));
+    }
+    seeded.textPhrases[kTextItemId] = phrases;
+    seeded.textPhrases[kLetterItemId] = {"花火"};
+    seedSave(path, seeded);
+
+    MainWindow window(std::make_unique<SaveStore>(path));
+    window.resize(window.minimumSize());
+    window.show();
+    QTest::qWait(150);
+    QCOMPARE(window.session()->puzzle().level, 3);
+    replayViaUi(window, referenceRoute(3, OrderType::Preference), 0);
+    QTest::qWait(350);
+    QVERIFY(window.session()->isSolved());
+
+    std::vector<int> tubes;
+    for (Color color : window.session()->completionOrder()) {
+        const int tube = window.session()->completedTubeFor(color);
+        QVERIFY(tube >= 0);
+        tubes.push_back(tube);
+    }
+    QCOMPARE(tubes.size(), std::size_t(4));
+    const auto process = []() {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+
+    auto* firstBadge = window.findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(tubes[0]));
+    QVERIFY(firstBadge != nullptr);
+    firstBadge->click();
+    QTest::qWait(40);
+    auto* palette = firstBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+    QVERIFY(palette != nullptr && palette->isVisible());
+    QCOMPARE(palette->findChildren<QPushButton*>(
+                 QRegularExpression("^choice\\d+$")).size(),
+             5);
+    QVERIFY(palette->findChild<QPushButton*>(QStringLiteral("choice2"))->isChecked());
+    auto* phraseScroll =
+        palette->findChild<QScrollArea*>(QStringLiteral("phraseScroll"));
+    QVERIFY(phraseScroll != nullptr && !phraseScroll->isVisible());
+    palette->findChild<QPushButton*>(QStringLiteral("paletteCancelButton"))->click();
+    process();
+    QCOMPARE(window.session()->tubeShape(tubes[0]), FireworkShape::Default);
+
+    firstBadge->click();
+    QTest::qWait(40);
+    palette = firstBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+    QVERIFY(palette != nullptr);
+    palette->findChild<QPushButton*>(QStringLiteral("choice3"))->click();
+    QTest::qWait(50);
+    phraseScroll =
+        palette->findChild<QScrollArea*>(QStringLiteral("phraseScroll"));
+    QVERIFY(phraseScroll != nullptr && phraseScroll->isVisible());
+    QCOMPARE(palette->findChildren<QPushButton*>(
+                 QRegularExpression("^phraseButton\\d+$")).size(),
+             20);
+    QVERIFY(phraseScroll->verticalScrollBar()->maximum() > 0);
+    QVERIFY(palette->height() <= window.height());
+    QVERIFY(palette->width() <= window.width());
+    palette->findChild<QPushButton*>(QStringLiteral("phraseButton2"))->click();
+    process();
+    QTest::qWait(40);
+    QCOMPARE(window.session()->tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(window.session()->tubeText(tubes[0]), std::string("短句03"));
+
+    firstBadge->click();
+    QTest::qWait(40);
+    palette = firstBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+    QVERIFY(palette != nullptr);
+    QVERIFY(palette->findChild<QPushButton*>(QStringLiteral("choice3"))->isChecked());
+    phraseScroll =
+        palette->findChild<QScrollArea*>(QStringLiteral("phraseScroll"));
+    QVERIFY(phraseScroll != nullptr && phraseScroll->isVisible());
+    QVERIFY(palette->findChild<QPushButton*>(QStringLiteral("phraseButton2"))->isChecked());
+
+    auto* hoverTarget =
+        palette->findChild<QPushButton*>(QStringLiteral("phraseButton5"));
+    QVERIFY(hoverTarget != nullptr);
+    const QString hoverPhrase = QString::fromStdString(phrases[5]);
+    QEnterEvent hover(hoverTarget->rect().center(), {}, {});
+    QApplication::sendEvent(hoverTarget, &hover);
+    QTest::qWait(80);
+    auto* preview = palette->findChild<FireworksWidget*>();
+    QVERIFY(preview != nullptr && preview->isPlaying());
+    QCOMPARE(preview->arrangement().shots.front().text, hoverPhrase);
+    QCOMPARE(preview->arrangement().shots.front().color,
+             window.session()->tubes()[tubes[0]].front());
+    palette->findChild<QPushButton*>(QStringLiteral("paletteCancelButton"))->click();
+    process();
+    QCOMPARE(window.session()->tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(window.session()->tubeText(tubes[0]), std::string("短句03"));
+
+    // A single-tube selection leaves every other finished tube untouched.
+    auto* secondBadge = window.findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(tubes[1]));
+    QVERIFY(secondBadge != nullptr);
+    secondBadge->click();
+    QTest::qWait(40);
+    palette = secondBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+    QVERIFY(palette != nullptr);
+    palette->findChild<QPushButton*>(QStringLiteral("choice5"))->click();
+    QTest::qWait(40);
+    auto* letterPhrase =
+        palette->findChild<QPushButton*>(QStringLiteral("phraseButton0"));
+    QVERIFY(letterPhrase != nullptr);
+    QCOMPARE(letterPhrase->text(), QStringLiteral("花火"));
+    letterPhrase->click();
+    process();
+    QTest::qWait(40);
+    QCOMPARE(window.session()->tubeShape(tubes[1]), FireworkShape::Letter);
+    QCOMPARE(window.session()->tubeText(tubes[1]), std::string("花火"));
+    QCOMPARE(window.session()->tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(window.session()->tubeText(tubes[0]), std::string("短句03"));
+    QCOMPARE(window.session()->tubeShape(tubes[2]), FireworkShape::Default);
+
+    // Apply one style and phrase to all finished tubes.
+    auto* thirdBadge = window.findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(tubes[2]));
+    QVERIFY(thirdBadge != nullptr);
+    thirdBadge->click();
+    QTest::qWait(40);
+    palette = thirdBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+    QVERIFY(palette != nullptr);
+    auto* applyAll = palette->findChild<QCheckBox*>(QStringLiteral("applyAll"));
+    QVERIFY(applyAll != nullptr);
+    applyAll->setChecked(true);
+    palette->findChild<QPushButton*>(QStringLiteral("choice3"))->click();
+    QTest::qWait(40);
+    QPushButton* seventh = nullptr;
+    for (QPushButton* button :
+         palette->findChildren<QPushButton*>(
+             QRegularExpression("^phraseButton\\d+$"))) {
+        if (button->text() == QStringLiteral("短句07")) {
+            seventh = button;
+        }
+    }
+    QVERIFY(seventh != nullptr);
+    seventh->click();
+    process();
+    QTest::qWait(40);
+    QCOMPARE(window.session()->tubeShapes().size(), std::size_t(4));
+    for (int tube : tubes) {
+        QCOMPARE(window.session()->tubeShape(tube), FireworkShape::Text);
+        QCOMPARE(window.session()->tubeText(tube), std::string("短句07"));
+    }
+
+    // Random mixes pick valid styles; a text style uses only its own phrases.
+    firstBadge = window.findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(tubes[0]));
+    for (int round = 0; round < 8; ++round) {
+        firstBadge->click();
+        QTest::qWait(30);
+        palette = firstBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+        QVERIFY(palette != nullptr);
+        palette->findChild<QPushButton*>(QStringLiteral("shuffle"))->click();
+        process();
+        QTest::qWait(30);
+        QCOMPARE(window.session()->tubeShapes().size(), std::size_t(4));
+        for (int tube : tubes) {
+            const FireworkShape shape = window.session()->tubeShape(tube);
+            QVERIFY2(shape == FireworkShape::Circle ||
+                         shape == FireworkShape::Star ||
+                         shape == FireworkShape::Sakura ||
+                         shape == FireworkShape::Text ||
+                         shape == FireworkShape::Letter,
+                     qPrintable(shapeName(shape)));
+            const std::string text = window.session()->tubeText(tube);
+            if (shape == FireworkShape::Text) {
+                QVERIFY(std::find(textPhrasesFor(seeded, kTextItemId).begin(),
+                                  textPhrasesFor(seeded, kTextItemId).end(),
+                                  text) !=
+                        textPhrasesFor(seeded, kTextItemId).end());
+            } else if (shape == FireworkShape::Letter) {
+                QCOMPARE(text, std::string("花火"));
+            } else {
+                QVERIFY(text.empty());
+            }
+        }
+    }
+    saveScreenshot(&window, QStringLiteral("34-phrase-palettes"));
+}
+
+void UiWalkthroughTest::deliveryFreezesPerTubePhrasesAndReplay() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("progress.json"));
+    ProgressState seeded = newProgress();
+    seeded.balance = 45;
+    seeded.maxUnlockedLevel = 1;
+    seeded.ownedItems = {kLetterItemId};
+    seeded.equippedItems = {kLetterItemId};
+    seeded.textPhrases[kLetterItemId] = {"新年", "夏夜"};
+    seedSave(path, seeded);
+
+    {
+        MainWindow window(std::make_unique<SaveStore>(path));
+        window.resize(1180, 820);
+        window.show();
+        QTest::qWait(150);
+        solveLevelOne(window);
+        const int redTube =
+            window.session()->completedTubeFor(Color::Red);
+        const int blueTube =
+            window.session()->completedTubeFor(Color::Blue);
+        QVERIFY(redTube >= 0 && blueTube >= 0);
+        auto* redBadge = window.findChild<QPushButton*>(
+            QStringLiteral("shapeBadge%1").arg(redTube));
+        auto* blueBadge = window.findChild<QPushButton*>(
+            QStringLiteral("shapeBadge%1").arg(blueTube));
+        QVERIFY(redBadge != nullptr && blueBadge != nullptr);
+        chooseShape(redBadge, FireworkShape::Letter, QStringLiteral("新年"));
+        chooseShape(blueBadge, FireworkShape::Letter, QStringLiteral("夏夜"));
+        QCOMPARE(window.session()->tubeText(redTube), std::string("新年"));
+        QCOMPARE(window.session()->tubeText(blueTube), std::string("夏夜"));
+
+        clickButton(window, "sortingShopButton");
+        auto* tabs =
+            window.findChild<QTabBar*>(QStringLiteral("shopCategories"));
+        QVERIFY(tabs != nullptr);
+        tabs->setCurrentIndex(5);
+        QTest::qWait(50);
+        auto* edit =
+            window.findChild<QLineEdit*>(QStringLiteral("letterTextEdit"));
+        QVERIFY(edit != nullptr && edit->isEnabled());
+        edit->setText(QStringLiteral("花火"));
+        clickButton(window, "buyLetterButton");
+        QVERIFY(isVisible(window, "textPurchasePrompt"));
+        window.saveStore()->setWriteFailureForTesting(true);
+        clickButton(window, "confirmTextPurchaseButton");
+        QTest::qWait(100);
+        QCOMPARE(window.progress().balance, 45);
+        QVERIFY(textPhrasesFor(window.progress(), kLetterItemId) ==
+                (std::vector<std::string>{"新年", "夏夜"}));
+        QVERIFY(isVisible(window, "shopRetryButton"));
+        QCOMPARE(window.session()->tubeShape(redTube), FireworkShape::Letter);
+        QCOMPARE(window.session()->tubeShape(blueTube), FireworkShape::Letter);
+        QCOMPARE(window.session()->tubeText(redTube), std::string("新年"));
+        QCOMPARE(window.session()->tubeText(blueTube), std::string("夏夜"));
+        window.saveStore()->setWriteFailureForTesting(false);
+        clickButton(window, "shopRetryButton");
+        QTest::qWait(150);
+        QCOMPARE(window.progress().balance, 0);
+        QVERIFY(textPhrasesFor(window.progress(), kLetterItemId) ==
+                (std::vector<std::string>{"新年", "夏夜", "花火"}));
+        QCOMPARE(window.session()->tubeShape(redTube), FireworkShape::Letter);
+        QCOMPARE(window.session()->tubeShape(blueTube), FireworkShape::Letter);
+        QCOMPARE(window.session()->tubeText(redTube), std::string("新年"));
+        QCOMPARE(window.session()->tubeText(blueTube), std::string("夏夜"));
+        clickButton(window, "shopBackButton");
+        QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
+        window.close();
+        QTest::qWait(100);
+    }
+
+    MainWindow restored(std::make_unique<SaveStore>(path));
+    restored.resize(1180, 820);
+    restored.show();
+    QTest::qWait(150);
+    QCOMPARE(restored.currentPageName(), QStringLiteral("sortingPage"));
+    QCOMPARE(restored.session()->puzzle().level, 1);
+    QVERIFY(restored.session()->isSolved());
+    const int redTube = restored.session()->completedTubeFor(Color::Red);
+    const int blueTube = restored.session()->completedTubeFor(Color::Blue);
+    QVERIFY(redTube >= 0 && blueTube >= 0);
+    QCOMPARE(restored.session()->tubeShape(redTube), FireworkShape::Letter);
+    QCOMPARE(restored.session()->tubeShape(blueTube), FireworkShape::Letter);
+    QCOMPARE(restored.session()->tubeText(redTube), std::string("新年"));
+    QCOMPARE(restored.session()->tubeText(blueTube), std::string("夏夜"));
+    QCOMPARE(restored.progress().balance, 0);
+    QVERIFY(ownsTextPhrase(restored.progress(), kLetterItemId, "花火"));
+
+    auto* redBadge = restored.findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(redTube));
+    QVERIFY(redBadge != nullptr);
+    redBadge->click();
+    QTest::qWait(40);
+    auto* palette = redBadge->findChild<QFrame*>(QStringLiteral("shapePalette"));
+    QVERIFY(palette != nullptr);
+    auto* letterChoice =
+        palette->findChild<QPushButton*>(QStringLiteral("choice5"));
+    QVERIFY(letterChoice != nullptr && letterChoice->isChecked());
+    auto* firstPhrase =
+        palette->findChild<QPushButton*>(QStringLiteral("phraseButton0"));
+    auto* secondPhrase =
+        palette->findChild<QPushButton*>(QStringLiteral("phraseButton1"));
+    QVERIFY(firstPhrase != nullptr && secondPhrase != nullptr);
+    QCOMPARE(firstPhrase->text(), QStringLiteral("新年"));
+    QCOMPARE(secondPhrase->text(), QStringLiteral("夏夜"));
+    QVERIFY(firstPhrase->isChecked());
+    QVERIFY(!secondPhrase->isChecked());
+    palette->findChild<QPushButton*>(QStringLiteral("paletteCancelButton"))->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QTest::qWait(40);
+    QCOMPARE(restored.session()->tubeText(redTube), std::string("新年"));
+    QCOMPARE(restored.session()->tubeText(blueTube), std::string("夏夜"));
+
+    clickButton(restored, "deliverButton");
+    QTest::qWait(350);
+    QCOMPARE(restored.currentPageName(), QStringLiteral("settlementPage"));
+    QCOMPARE(restored.progress().balance, 30);
+    const ShowArrangement& arrangement =
+        restored.settlementPage()->arrangement();
+    QCOMPARE(arrangement.shots.size(), std::size_t(2));
+    QCOMPARE(arrangement.shots[0].color, Color::Red);
+    QCOMPARE(arrangement.shots[0].shape, FireworkShape::Letter);
+    QCOMPARE(arrangement.shots[0].text, QStringLiteral("新年"));
+    QCOMPARE(arrangement.shots[1].color, Color::Blue);
+    QCOMPARE(arrangement.shots[1].shape, FireworkShape::Letter);
+    QCOMPARE(arrangement.shots[1].text, QStringLiteral("夏夜"));
+    saveScreenshot(&restored, QStringLiteral("35-per-tube-phrase-shot"));
+
+    clickButton(restored, "settlementReplayButton");
+    QTest::qWait(100);
+    QCOMPARE(restored.progress().balance, 30);
+    QVERIFY(restored.settlementPage()->fireworks()->isPlaying());
+    QCOMPARE(restored.settlementPage()->arrangement().shots.size(),
+             std::size_t(2));
+    QCOMPARE(restored.settlementPage()->arrangement().shots[0].color, Color::Red);
+    QCOMPARE(restored.settlementPage()->arrangement().shots[0].text,
+             QStringLiteral("新年"));
+    QCOMPARE(restored.settlementPage()->arrangement().shots[1].color, Color::Blue);
+    QCOMPARE(restored.settlementPage()->arrangement().shots[1].text,
+             QStringLiteral("夏夜"));
 }
 
 QTEST_MAIN(UiWalkthroughTest)

@@ -22,13 +22,59 @@ bool isInvisibleFormat(unsigned int codepoint) {
            (codepoint >= 0x2066 && codepoint <= 0x2069) || codepoint == 0xFEFF;
 }
 
+bool isTextWhitespace(unsigned int codepoint) {
+    return codepoint == 0x20 || (codepoint >= 0x09 && codepoint <= 0x0D) ||
+           codepoint == 0x85 || codepoint == 0xA0 || codepoint == 0x1680 ||
+           (codepoint >= 0x2000 && codepoint <= 0x200A) ||
+           codepoint == 0x2028 || codepoint == 0x2029 || codepoint == 0x202F ||
+           codepoint == 0x205F || codepoint == 0x3000;
+}
+
+bool decodeCodepoint(const std::string& text, std::size_t index,
+                     unsigned int* codepoint, std::size_t* nextIndex) {
+    if (index >= text.size()) {
+        return false;
+    }
+    const unsigned char lead = static_cast<unsigned char>(text[index]);
+    std::size_t extra = 0;
+    unsigned int value = 0;
+    if (lead < 0x80) {
+        value = lead;
+    } else if ((lead >> 5) == 0x06) {
+        value = lead & 0x1F;
+        extra = 1;
+    } else if ((lead >> 4) == 0x0E) {
+        value = lead & 0x0F;
+        extra = 2;
+    } else if ((lead >> 3) == 0x1E) {
+        value = lead & 0x07;
+        extra = 3;
+    } else {
+        return false;
+    }
+    if (index + 1 + extra > text.size()) {
+        return false;
+    }
+    for (std::size_t offset = 0; offset < extra; ++offset) {
+        const unsigned char continuation =
+            static_cast<unsigned char>(text[index + 1 + offset]);
+        if ((continuation & 0xC0) != 0x80) {
+            return false;
+        }
+        value = (value << 6) | (continuation & 0x3F);
+    }
+    *codepoint = value;
+    *nextIndex = index + 1 + extra;
+    return true;
+}
+
 }  // namespace
 
 bool ProgressState::operator==(const ProgressState& other) const {
     return version == other.version && balance == other.balance &&
            ownedItems == other.ownedItems &&
            equippedItems == other.equippedItems &&
-           letterText == other.letterText && customText == other.customText &&
+           textPhrases == other.textPhrases &&
            maxUnlockedLevel == other.maxUnlockedLevel &&
            finalLevelCompleted == other.finalLevelCompleted;
 }
@@ -73,6 +119,10 @@ bool isShapeItem(const std::string& id) {
 }
 
 bool isKnownItem(const std::string& id) { return findShopItem(id) != nullptr; }
+
+bool isTextItem(const std::string& id) {
+    return id == kTextItemId || id == kLetterItemId;
+}
 
 bool ownsItem(const ProgressState& state, const std::string& id) {
     return state.ownedItems.count(id) > 0;
@@ -139,6 +189,45 @@ int customTextLength(const std::string& text) {
         ++count;
     }
     return count;
+}
+
+std::string trimCustomText(const std::string& text) {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    bool hasContent = false;
+    std::size_t index = 0;
+    while (index < text.size()) {
+        unsigned int codepoint = 0;
+        std::size_t next = index;
+        if (!decodeCodepoint(text, index, &codepoint, &next)) {
+            return text;
+        }
+        if (!isTextWhitespace(codepoint)) {
+            if (!hasContent) {
+                begin = index;
+                hasContent = true;
+            }
+            end = next;
+        }
+        index = next;
+    }
+    return hasContent ? text.substr(begin, end - begin) : std::string();
+}
+
+const std::vector<std::string>& textPhrasesFor(const ProgressState& state,
+                                               const std::string& itemId) {
+    static const std::vector<std::string> empty;
+    const auto found = state.textPhrases.find(itemId);
+    return found == state.textPhrases.end() ? empty : found->second;
+}
+
+bool ownsTextPhrase(const ProgressState& state, const std::string& itemId,
+                    const std::string& phrase) {
+    if (!isTextItem(itemId)) {
+        return false;
+    }
+    const auto& phrases = textPhrasesFor(state, itemId);
+    return std::find(phrases.begin(), phrases.end(), phrase) != phrases.end();
 }
 
 TextValidation validateCustomText(const std::string& text) {
@@ -217,13 +306,21 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
         evaluation.error = PurchaseError::UnknownItem;
         return evaluation;
     }
-    if (ownsItem(state, itemId)) {
+    if (!isTextItem(itemId) && ownsItem(state, itemId)) {
         evaluation.error = PurchaseError::AlreadyOwned;
         return evaluation;
     }
-    if ((itemId == kTextItemId || itemId == kLetterItemId) && validateCustomText(customText) != TextValidation::Ok) {
-        evaluation.error = PurchaseError::InvalidText;
-        return evaluation;
+    std::string phrase;
+    if (isTextItem(itemId)) {
+        phrase = trimCustomText(customText);
+        if (validateCustomText(phrase) != TextValidation::Ok) {
+            evaluation.error = PurchaseError::InvalidText;
+            return evaluation;
+        }
+        if (ownsTextPhrase(state, itemId, phrase)) {
+            evaluation.error = PurchaseError::AlreadyCollected;
+            return evaluation;
+        }
     }
     if (state.balance < item->price) {
         evaluation.error = PurchaseError::InsufficientFunds;
@@ -233,9 +330,11 @@ PurchaseEvaluation evaluatePurchase(const ProgressState& state,
     evaluation.candidate.balance -= item->price;
     evaluation.candidate.ownedItems.insert(itemId);
     equipItem(evaluation.candidate, itemId);
-    if (itemId == kLetterItemId) evaluation.candidate.letterText = customText;
-    if (itemId == kTextItemId) {
-        evaluation.candidate.customText = customText;
+    if (isTextItem(itemId)) {
+        auto& phrases = evaluation.candidate.textPhrases[itemId];
+        if (std::find(phrases.begin(), phrases.end(), phrase) == phrases.end()) {
+            phrases.push_back(phrase);
+        }
     }
     evaluation.candidate.version = kSaveVersion;
     normalizeEquipment(evaluation.candidate);

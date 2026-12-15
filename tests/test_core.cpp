@@ -184,6 +184,7 @@ private slots:
     void timedOutStillDeliversBaseReward();
     void fourChallengeCombinationsPaySeparately();
     void perTubeShapesArePrunedByUndo();
+    void perTubeTextPhrasesSurviveSnapshotAndUndo();
     void runSnapshotRoundTrip();
     void malformedRunIsRejected();
     void challengeTimeLimits();
@@ -191,7 +192,7 @@ private slots:
     void shopCatalogHasSixItemsAndScenes();
     void equipmentCanBeUnequippedAndReequipped();
     void customTextValidation();
-    void customTextPurchaseIsPermanent();
+    void customTextCollectionsChargePerPhrase();
     void allItemsCanBePurchasedEquippedAndRemoved();
     void deliveryUnlocksLevelsAndCaps();
     void eightColorRoundTrip();
@@ -654,26 +655,104 @@ void CoreRulesTest::perTubeShapesArePrunedByUndo() {
     QVERIFY(!session.setTubeShape(0, FireworkShape::Star));  // not finished yet
     QVERIFY(clickMove(session, 1, 0));
     QCOMPARE(session.completedTubeFor(Color::Red), 0);
+    QVERIFY(!session.setTubeShape(0, FireworkShape::Text));
     QVERIFY(session.setTubeShape(0, FireworkShape::Star));
     QCOMPARE(session.tubeShape(0), FireworkShape::Star);
+    QVERIFY(session.tubeText(0).empty());
 
     QVERIFY(clickMove(session, 2, 1));
     QCOMPARE(session.completedTubeFor(Color::Blue), 1);
-    QVERIFY(session.setTubeShape(1, FireworkShape::Text));
+    QVERIFY(session.setTubeShape(1, FireworkShape::Text, "新年"));
     QCOMPARE(session.tubeShape(1), FireworkShape::Text);
+    QCOMPARE(session.tubeText(1), std::string("新年"));
 
     // Undoing the blue completion removes only the blue override.
     QVERIFY(session.undo());
     QCOMPARE(session.tubeShape(0), FireworkShape::Star);
     QCOMPARE(session.tubeShape(1), FireworkShape::Default);
+    QVERIFY(session.tubeText(0).empty());
+    QVERIFY(session.tubeText(1).empty());
     QVERIFY(session.completionOrder().size() == 1);
 
     QVERIFY(session.setTubeShape(0, FireworkShape::Default));
     QCOMPARE(session.tubeShape(0), FireworkShape::Default);
+    QVERIFY(session.tubeText(0).empty());
 
     QVERIFY(session.undo());
     QVERIFY(session.tubeShapes().empty());
     QVERIFY(session.completionOrder().empty());
+}
+
+void CoreRulesTest::perTubeTextPhrasesSurviveSnapshotAndUndo() {
+    const std::optional<Puzzle> puzzle = makePuzzle(2, OrderType::Normal);
+    QVERIFY(puzzle.has_value());
+    SortingSession session(*puzzle);
+    QVERIFY(replayRoute(session, referenceRoute(2, OrderType::Normal)));
+    QVERIFY(session.isSolved());
+    QCOMPARE(session.completionOrder().size(), std::size_t(3));
+
+    std::vector<int> tubes;
+    for (Color color : session.completionOrder()) {
+        const int tube = session.completedTubeFor(color);
+        QVERIFY(tube >= 0);
+        tubes.push_back(tube);
+    }
+    QVERIFY(session.setTubeShape(tubes[0], FireworkShape::Text, "新年"));
+    QVERIFY(session.setTubeShape(tubes[1], FireworkShape::Text, "夏夜"));
+    QVERIFY(session.setTubeShape(tubes[2], FireworkShape::Text, "花火"));
+    QCOMPARE(session.tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(session.tubeShape(tubes[1]), FireworkShape::Text);
+    QCOMPARE(session.tubeShape(tubes[2]), FireworkShape::Text);
+    QCOMPARE(session.tubeText(tubes[0]), std::string("新年"));
+    QCOMPARE(session.tubeText(tubes[1]), std::string("夏夜"));
+    QCOMPARE(session.tubeText(tubes[2]), std::string("花火"));
+
+    const RunSnapshot snapshot = session.snapshot();
+    QCOMPARE(static_cast<int>(snapshot.tubeShapes.size()), 3);
+    bool sawNewYear = false;
+    bool sawSummer = false;
+    bool sawFlower = false;
+    for (const TubeShapeRecord& record : snapshot.tubeShapes) {
+        if (record.tube == tubes[0]) {
+            QCOMPARE(record.text, std::string("新年"));
+            sawNewYear = true;
+        }
+        if (record.tube == tubes[1]) {
+            QCOMPARE(record.text, std::string("夏夜"));
+            sawSummer = true;
+        }
+        if (record.tube == tubes[2]) {
+            QCOMPARE(record.text, std::string("花火"));
+            sawFlower = true;
+        }
+    }
+    QVERIFY(sawNewYear);
+    QVERIFY(sawSummer);
+    QVERIFY(sawFlower);
+
+    SortingSession restored(*puzzle);
+    QVERIFY(restored.restoreRun(snapshot));
+    QCOMPARE(restored.tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(restored.tubeShape(tubes[1]), FireworkShape::Text);
+    QCOMPARE(restored.tubeText(tubes[0]), std::string("新年"));
+    QCOMPARE(restored.tubeText(tubes[1]), std::string("夏夜"));
+
+    // Restoring the default removes the phrase, not the shape of another tube.
+    QVERIFY(restored.setTubeShape(tubes[0], FireworkShape::Default));
+    QCOMPARE(restored.tubeShape(tubes[0]), FireworkShape::Default);
+    QVERIFY(restored.tubeText(tubes[0]).empty());
+    QCOMPARE(restored.tubeShape(tubes[1]), FireworkShape::Text);
+    QCOMPARE(restored.tubeText(tubes[1]), std::string("夏夜"));
+
+    // Undo removes only the configuration of the tube whose completion is undone.
+    QVERIFY(session.undo());
+    QVERIFY(!session.isTubeComplete(tubes[2]));
+    QCOMPARE(session.tubeShape(tubes[2]), FireworkShape::Default);
+    QCOMPARE(session.tubeShape(tubes[0]), FireworkShape::Text);
+    QCOMPARE(session.tubeShape(tubes[1]), FireworkShape::Text);
+    QCOMPARE(session.tubeText(tubes[0]), std::string("新年"));
+    QCOMPARE(session.tubeText(tubes[1]), std::string("夏夜"));
+    QVERIFY(session.tubeText(tubes[2]).empty());
 }
 
 void CoreRulesTest::runSnapshotRoundTrip() {
@@ -833,35 +912,91 @@ void CoreRulesTest::customTextValidation() {
     QCOMPARE(customTextLength("abcdef"), 6);
 }
 
-void CoreRulesTest::customTextPurchaseIsPermanent() {
+void CoreRulesTest::customTextCollectionsChargePerPhrase() {
     ProgressState state = newProgress();
-    state.balance = 100;
+    state.balance = 135;
 
     PurchaseEvaluation invalid = evaluatePurchase(state, kTextItemId, "  ");
     QCOMPARE(invalid.error, PurchaseError::InvalidText);
     invalid = evaluatePurchase(state, kTextItemId, "七彩烟花超长句");
     QCOMPARE(invalid.error, PurchaseError::InvalidText);
-    QCOMPARE(state.balance, 100);
+    invalid = evaluatePurchase(state, kTextItemId, "烟\n花");
+    QCOMPARE(invalid.error, PurchaseError::InvalidText);
+    invalid = evaluatePurchase(state, kTextItemId, "\xE2\x80\x8B");
+    QCOMPARE(invalid.error, PurchaseError::InvalidText);
+    QCOMPARE(state.balance, 135);
     QVERIFY(!ownsItem(state, kTextItemId));
 
-    const PurchaseEvaluation bought = evaluatePurchase(state, kTextItemId, "新年");
+    const PurchaseEvaluation bought = evaluatePurchase(state, kTextItemId, " 新年 ");
     QVERIFY(bought.ok());
-    QCOMPARE(bought.candidate.balance, 55);
+    QCOMPARE(bought.candidate.balance, 90);
     QVERIFY(ownsItem(bought.candidate, kTextItemId));
     QVERIFY(isEquipped(bought.candidate, kTextItemId));
-    auto funded = bought.candidate;
-    funded.balance = 45;
-    QVERIFY(!evaluatePurchase(funded, kLetterItemId, " ").ok());
-    auto letter = evaluatePurchase(funded, kLetterItemId, "花火");
-    QVERIFY(letter.ok());
-    QCOMPARE(letter.candidate.letterText, std::string("花火"));
-    QCOMPARE(letter.candidate.customText, std::string("新年"));
-    QCOMPARE(bought.candidate.customText, std::string("新年"));
+    QVERIFY(textPhrasesFor(bought.candidate, kTextItemId) ==
+            std::vector<std::string>{"新年"});
 
-    const PurchaseEvaluation twice =
-        evaluatePurchase(bought.candidate, kTextItemId, "别的");
-    QCOMPARE(twice.error, PurchaseError::AlreadyOwned);
-    QCOMPARE(bought.candidate.customText, std::string("新年"));
+    const PurchaseEvaluation duplicate =
+        evaluatePurchase(bought.candidate, kTextItemId, " 新年 ");
+    QCOMPARE(duplicate.error, PurchaseError::AlreadyCollected);
+    QCOMPARE(bought.candidate.balance, 90);
+    QCOMPARE(textPhrasesFor(bought.candidate, kTextItemId).size(), std::size_t(1));
+
+    const PurchaseEvaluation second =
+        evaluatePurchase(bought.candidate, kTextItemId, "夏夜");
+    QVERIFY(second.ok());
+    QCOMPARE(second.candidate.balance, 45);
+    QVERIFY(textPhrasesFor(second.candidate, kTextItemId) ==
+            (std::vector<std::string>{"新年", "夏夜"}));
+    QVERIFY(textPhrasesFor(bought.candidate, kTextItemId) ==
+            std::vector<std::string>{"新年"});  // pure evaluation
+
+    const PurchaseEvaluation letter =
+        evaluatePurchase(second.candidate, kLetterItemId, "新年");
+    QVERIFY(letter.ok());
+    QCOMPARE(letter.candidate.balance, 0);
+    QVERIFY(ownsItem(letter.candidate, kLetterItemId));
+    QVERIFY(isEquipped(letter.candidate, kLetterItemId));
+    QVERIFY(!isEquipped(letter.candidate, kTextItemId));
+    QVERIFY(textPhrasesFor(letter.candidate, kLetterItemId) ==
+            std::vector<std::string>{"新年"});
+    QVERIFY(textPhrasesFor(letter.candidate, kTextItemId) ==
+            (std::vector<std::string>{"新年", "夏夜"}));
+
+    // A duplicate is reported before the balance check, so a collected phrase
+    // stays free to reuse at a zero balance.
+    const PurchaseEvaluation freeReuse =
+        evaluatePurchase(letter.candidate, kLetterItemId, " 新年 ");
+    QCOMPARE(freeReuse.error, PurchaseError::AlreadyCollected);
+    QVERIFY(ownsTextPhrase(letter.candidate, kLetterItemId, "新年"));
+    QVERIFY(ownsTextPhrase(letter.candidate, kTextItemId, "夏夜"));
+
+    const PurchaseEvaluation tooExpensive =
+        evaluatePurchase(letter.candidate, kLetterItemId, "花火");
+    QCOMPARE(tooExpensive.error, PurchaseError::InsufficientFunds);
+    QCOMPARE(letter.candidate.balance, 0);
+    QVERIFY(!ownsTextPhrase(letter.candidate, kLetterItemId, "花火"));
+
+    ProgressState lampState = newProgress();
+    lampState.balance = 60;
+    const PurchaseEvaluation lamp = evaluatePurchase(lampState, kLampItemId);
+    QVERIFY(lamp.ok());
+    const PurchaseEvaluation lampAgain =
+        evaluatePurchase(lamp.candidate, kLampItemId);
+    QCOMPARE(lampAgain.error, PurchaseError::AlreadyOwned);
+    QCOMPARE(lamp.candidate.balance, 30);
+
+    // An existing style accepts fresh phrases for the same price as a first one.
+    ProgressState ownedText = newProgress();
+    ownedText.balance = 45;
+    ownedText.ownedItems = {kTextItemId};
+    ownedText.equippedItems = {kTextItemId};
+    ownedText.textPhrases[kTextItemId] = {"新年"};
+    const PurchaseEvaluation extra =
+        evaluatePurchase(ownedText, kTextItemId, "夏夜");
+    QVERIFY(extra.ok());
+    QCOMPARE(extra.candidate.balance, 0);
+    QVERIFY(textPhrasesFor(extra.candidate, kTextItemId) ==
+            (std::vector<std::string>{"新年", "夏夜"}));
 }
 
 void CoreRulesTest::allItemsCanBePurchasedEquippedAndRemoved() {
@@ -886,7 +1021,8 @@ void CoreRulesTest::allItemsCanBePurchasedEquippedAndRemoved() {
     QCOMPARE(state.balance, 400 - spent);
     QCOMPARE(static_cast<int>(state.ownedItems.size()), 12);
     QCOMPARE(static_cast<int>(state.equippedItems.size()), 6);
-    QCOMPARE(state.customText, std::string("新年"));
+    QVERIFY(ownsTextPhrase(state, kTextItemId, "新年"));
+    QVERIFY(ownsTextPhrase(state, kLetterItemId, "新年"));
 
     for (const ShopItem& item : shopItems()) {
         QVERIFY(unequipItem(state, item.id));
