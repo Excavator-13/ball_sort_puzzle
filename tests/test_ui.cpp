@@ -13,6 +13,7 @@
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QTabBar>
+#include <QFontDatabase>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -203,6 +204,17 @@ class UiWalkthroughTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        const QString path = qEnvironmentVariable("FIREWORKS_TEST_FONT");
+        if (path.isEmpty()) return;
+        const int id = QFontDatabase::addApplicationFont(path);
+        QVERIFY2(id >= 0, qPrintable(path));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        for (const QString& family : QFontDatabase::applicationFontFamilies(id))
+            QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Han, family);
+#endif
+    }
+
     void startupOpensWorkbenchWithLevelOne();
     void historyListsThreeFixedLevels();
     void historyPaginationJumpAndSwitchCancel();

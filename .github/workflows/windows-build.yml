@@ -33,6 +33,17 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      - name: Provide Simplified Chinese glyphs for offscreen Qt tests
+        shell: pwsh
+        run: |
+          $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'
+          curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 180 -o $font https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download test font' }
+          if ((git hash-object --no-filters $font) -ne 'dc15562470b4f842321894787a0d066879ccff8b') {
+            throw 'Unexpected Noto Sans CJK SC font content'
+          }
+          "FIREWORKS_TEST_FONT=$font" >> $env:GITHUB_ENV
+
       - name: Test
         run: |
           if ctest --test-dir build --output-on-failure; then
