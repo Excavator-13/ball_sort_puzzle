@@ -24,11 +24,18 @@ struct FireworkShot {
     QString text;
     qreal x = 0.5;
     qreal y = 0.42;
+    int startMs = -1;
+    unsigned effectSeed = 0;
+    qreal scale = 1;
+    bool lettering() const {
+        return shape == fireworks::FireworkShape::Text || shape == fireworks::FireworkShape::Letter;
+    }
 };
 
 struct ShowArrangement {
     std::vector<FireworkShot> shots;
     bool lakeside = false;
+    bool festival = false;
 };
 
 struct BurstGeometry {
@@ -51,7 +58,7 @@ struct BurstTargets {
 ShowArrangement planShow(const std::vector<fireworks::Color>& colors,
                          const std::vector<fireworks::FireworkShape>& shapes,
                          const QString& customText, bool lakeside,
-                         unsigned int seed);
+                         unsigned int seed, const QString& letter = {}, bool festival = false);
 
 /// Converts a shot's normalized position to pixels, clamping the centre so the
 /// subject stays fully inside the sky area for the given canvas.

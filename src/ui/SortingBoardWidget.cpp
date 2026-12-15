@@ -48,7 +48,7 @@ qreal fireworkTipY(const QRectF& body) {
 }
 
 void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& color,
-                        bool redGold) {
+                        bool redGold, bool paper) {
     const QRectF body = fireworkBody(tube);
     const qreal width = body.width();
 
@@ -103,6 +103,7 @@ void paintUnlitFirework(QPainter& painter, const QRectF& tube, const QColor& col
     cap.closeSubpath();
     painter.setBrush(redGold ? QColor(0xF2, 0xC1, 0x62) : color.lighter(145));
     painter.drawPath(cap);
+    if (paper) painter.drawPixmap(body.toRect(), QPixmap(":/assets/paper.png"));
 
     painter.setPen(Qt::NoPen);
     if (!redGold) {
@@ -265,8 +266,8 @@ SortingBoardWidget::Layout SortingBoardWidget::computeLayout() const {
         return layout;
     }
 
-    layout.lampRect = lamp_ ? QRectF(width() / 2.0 - 158, 8, 316, 58) : QRectF();
-    const qreal top = lamp_ ? 82.0 : 20.0;
+    layout.lampRect = (lamp_ || lantern_) ? QRectF(width() / 2.0 - 158, 8, 316, 58) : QRectF();
+    const qreal top = (lamp_ || lantern_) ? 82.0 : 20.0;
     const qreal bottom = std::max<qreal>(top + 240.0, height() - 26.0);
     layout.boardArea = QRectF(26.0, top, width() - 52.0, bottom - top);
 
@@ -429,7 +430,7 @@ void SortingBoardWidget::paintTube(QPainter& painter, const Layout& layout,
                         tube.width() * 0.46, 4.0);
 
     if (visuallyComplete(index)) {
-        paintUnlitFirework(painter, tube, ballColor(balls.front()), redGold_);
+        paintUnlitFirework(painter, tube, ballColor(balls.front()), redGold_, paper_);
         return;
     }
 
@@ -515,7 +516,10 @@ void SortingBoardWidget::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::Antialiasing, true);
 
     // Board panel: the wood workbench replays the shop's material upgrade.
-    if (wood_) {
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (workshop_) {
+        painter.drawPixmap(rect(), QPixmap(":/assets/workshop.png"));
+    } else if (wood_) {
         paintWoodPanel(painter, QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
     } else {
         QLinearGradient background(0, 0, 0, height());
@@ -527,6 +531,7 @@ void SortingBoardWidget::paintEvent(QPaintEvent*) {
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 20, 20);
     }
 
+    if (lantern_) painter.drawPixmap(computeLayout().lampRect.toRect(), QPixmap(":/assets/lantern.png"));
     if (lamp_) {
         paintLampSign(painter, computeLayout().lampRect, false);
 

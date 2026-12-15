@@ -26,7 +26,7 @@ enum class OrderType { Normal, Preference };
 
 /// Shape chosen for one finished firework.  `Default` means "use the equipped
 /// default" (star when the star is equipped, otherwise the round burst).
-enum class FireworkShape { Default, Circle, Star, Text };
+enum class FireworkShape { Default, Circle, Star, Text, Sakura, Letter };
 
 const char* shapeCode(FireworkShape shape);
 std::optional<FireworkShape> shapeFromCode(const std::string& code);

@@ -120,6 +120,8 @@ QString shapeName(FireworkShape shape) {
             return QStringLiteral("圆形");
         case FireworkShape::Star:
             return QStringLiteral("星形");
+        case FireworkShape::Sakura: return "樱花";
+        case FireworkShape::Letter: return "花笺";
         case FireworkShape::Text:
             return QStringLiteral("文字");
     }

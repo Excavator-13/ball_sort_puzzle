@@ -12,7 +12,8 @@
 
 #include <QAbstractItemView>
 #include <QCheckBox>
-#include <QComboBox>
+#include <QTabBar>
+#include <QFontDatabase>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -121,13 +122,12 @@ void setChallenge(MainWindow& window, const char* objectName, bool checked) {
     QTest::qWait(40);
 }
 
-void chooseShape(QComboBox* combo, FireworkShape shape) {
-    const int index = combo->findData(static_cast<int>(shape));
-    QVERIFY(index >= 0);
-    combo->showPopup();
-    combo->view()->setCurrentIndex(combo->model()->index(index, 0));
-    QTest::keyClick(combo->view(), Qt::Key_Return);
-    QCOMPARE(combo->currentIndex(), index);
+void chooseShape(QPushButton* badge, FireworkShape shape) {
+    badge->click();
+    auto* choice = badge->findChild<QPushButton*>(QString("choice%1").arg(int(shape)));
+    QVERIFY(choice && choice->isVisible());
+    choice->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void solveLevelOne(MainWindow& window) {
@@ -204,6 +204,17 @@ class UiWalkthroughTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        const QString path = qEnvironmentVariable("FIREWORKS_TEST_FONT");
+        if (path.isEmpty()) return;
+        const int id = QFontDatabase::addApplicationFont(path);
+        QVERIFY2(id >= 0, qPrintable(path));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        for (const QString& family : QFontDatabase::applicationFontFamilies(id))
+            QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Han, family);
+#endif
+    }
+
     void startupOpensWorkbenchWithLevelOne();
     void historyListsThreeFixedLevels();
     void historyPaginationJumpAndSwitchCancel();
@@ -227,6 +238,33 @@ private slots:
     void shopEconomyLampAndPersistence();
     void customTextValidationAndCrossRunUse();
     void equipmentChangesApplyAndRevert();
+    void festivalSchedule() {
+        std::vector<Color> colors(8, Color::Red);
+        std::vector<FireworkShape> shapes(8, FireworkShape::Sakura);
+        auto show = planShow(colors, shapes, {}, false, 42, {}, true);
+        std::set<int> gaps;
+        for (int i = 1; i < 8; ++i) {
+            int gap = show.shots[i].startMs - show.shots[i-1].startMs;
+            QVERIFY(gap >= 250 && gap < FireworksWidget::kShotDurationMs);
+            gaps.insert(gap);
+        }
+        QVERIFY(gaps.size() > 1);
+        shapes[2] = FireworkShape::Letter;
+        shapes[3] = FireworkShape::Text;
+        auto mixed = planShow(colors, shapes, "新年", true, 42, "夏夜");
+        for (int i = 2; i <= 4; ++i)
+            QVERIFY(mixed.shots[i].startMs - mixed.shots[i-1].startMs >= 1100);
+        QCOMPARE(mixed.shots[2].text, QString("夏夜"));
+        FireworksWidget canvas;
+        canvas.resize(820,410);
+        canvas.show();
+        canvas.playArrangement(show);
+        QTest::qWait(770);
+        saveScreenshot(&canvas, "festival");
+        canvas.playArrangement(mixed);
+        QTest::qWait(mixed.shots[2].startMs + 640);
+        saveScreenshot(&canvas, "letter-lake");
+    }
     void fireworksGeometryStaysInBounds();
     void rapidMovesKeepCompletionFeedback();
     void resumeAfterRestartRestoresRun();
@@ -623,6 +661,8 @@ void UiWalkthroughTest::historyReturnsToOriginalPage() {
     QCOMPARE(replay.shots.size(), original.shots.size());
     for (std::size_t i = 0; i < original.shots.size(); ++i) {
         QCOMPARE(replay.shots[i].color, original.shots[i].color);
+        QCOMPARE(replay.shots[i].startMs, original.shots[i].startMs);
+        QCOMPARE(replay.shots[i].effectSeed, original.shots[i].effectSeed);
         QCOMPARE(replay.shots[i].shape, original.shots[i].shape);
         QCOMPARE(replay.shots[i].text, original.shots[i].text);
         QCOMPARE(replay.shots[i].x, original.shots[i].x);
@@ -889,37 +929,40 @@ void UiWalkthroughTest::perTubeShapesAreUsedByTheShow() {
     clickTube(window, 1);
     clickTube(window, 0);
     QTest::qWait(700);
-    auto* combo0 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
+    auto* combo0 = window.findChild<QPushButton*>(QStringLiteral("shapeBadge0"));
     QVERIFY(combo0 != nullptr);
     QVERIFY(combo0->isVisible());
     QCOMPARE(combo0->parentWidget(), board);
     QCOMPARE(combo0->geometry(), board->shapeSelectorRect(0));
-    QCOMPARE(combo0->currentData().toInt(), static_cast<int>(FireworkShape::Star));
-    QCOMPARE(combo0->count(), 3);
-    QCOMPARE(combo0->itemData(0).toInt(), static_cast<int>(FireworkShape::Circle));
-    QCOMPARE(combo0->itemData(1).toInt(), static_cast<int>(FireworkShape::Star));
-    QCOMPARE(combo0->itemData(2).toInt(), static_cast<int>(FireworkShape::Text));
+    QCOMPARE(combo0->property("shape").toInt(), static_cast<int>(FireworkShape::Star));
+    combo0->click();
+    auto* palette = combo0->findChild<QFrame*>("shapePalette");
+    QVERIFY(palette);
+    QCOMPARE(palette->findChildren<QPushButton*>(QRegularExpression("^choice")).size(), 3);
+    QVERIFY(palette->findChild<QPushButton*>("choice2")->isChecked());
+    palette->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QCOMPARE(window.session()->tubeShape(0), FireworkShape::Default);
     QCOMPARE(board->geometry(), initialBoard);
     QCOMPARE(board->tubeCenter(0), initialTube);
-    QVERIFY(combo0->findData(static_cast<int>(FireworkShape::Text)) >= 0);
+    QVERIFY(!combo0->icon().isNull());
     chooseShape(combo0, FireworkShape::Star);
     QTest::qWait(60);
 
     clickTube(window, 2);
     clickTube(window, 1);
     QTest::qWait(700);
-    auto* combo1 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
+    auto* combo1 = window.findChild<QPushButton*>(QStringLiteral("shapeBadge1"));
     QVERIFY(combo1 != nullptr);
     QCOMPARE(board->geometry(), initialBoard);
     clickButton(window, "sortingShopButton");
     clickButton(window, "toggleStarButton");
     clickButton(window, "shopBackButton");
-    combo0 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
-    combo1 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
+    combo0 = window.findChild<QPushButton*>(QStringLiteral("shapeBadge0"));
+    combo1 = window.findChild<QPushButton*>(QStringLiteral("shapeBadge1"));
     QVERIFY(combo0 != nullptr && combo1 != nullptr);
-    QCOMPARE(combo0->currentData().toInt(), static_cast<int>(FireworkShape::Star));
-    QCOMPARE(combo1->currentData().toInt(), static_cast<int>(FireworkShape::Circle));
+    QCOMPARE(combo0->property("shape").toInt(), static_cast<int>(FireworkShape::Star));
+    QCOMPARE(combo1->property("shape").toInt(), static_cast<int>(FireworkShape::Circle));
     QCOMPARE(window.session()->tubeShape(1), FireworkShape::Default);
     chooseShape(combo1, FireworkShape::Text);
     QTest::qWait(60);
@@ -982,7 +1025,7 @@ void UiWalkthroughTest::undoingAFireworkRemovesOnlyItsShapeConfig() {
     clickTube(window, 1);
     clickTube(window, 0);
     QTest::qWait(700);
-    auto* redCombo = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
+    auto* redCombo = window.findChild<QPushButton*>(QStringLiteral("shapeBadge0"));
     QVERIFY(redCombo != nullptr);
     chooseShape(redCombo, FireworkShape::Star);
     QTest::qWait(60);
@@ -990,7 +1033,7 @@ void UiWalkthroughTest::undoingAFireworkRemovesOnlyItsShapeConfig() {
     clickTube(window, 2);
     clickTube(window, 1);
     QTest::qWait(700);
-    auto* blueCombo = window.findChild<QComboBox*>(QStringLiteral("shapeCombo1"));
+    auto* blueCombo = window.findChild<QPushButton*>(QStringLiteral("shapeBadge1"));
     QVERIFY(blueCombo != nullptr);
     chooseShape(blueCombo, FireworkShape::Text);
     QTest::qWait(60);
@@ -999,10 +1042,10 @@ void UiWalkthroughTest::undoingAFireworkRemovesOnlyItsShapeConfig() {
     clickButton(window, "undoButton");
     QTest::qWait(120);
     // The undone blue firework loses its override; the red one keeps its own.
-    QVERIFY(window.findChild<QComboBox*>(QStringLiteral("shapeCombo1")) == nullptr);
-    auto* remaining = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("shapeBadge1")) == nullptr);
+    auto* remaining = window.findChild<QPushButton*>(QStringLiteral("shapeBadge0"));
     QVERIFY(remaining != nullptr);
-    QCOMPARE(remaining->currentData().toInt(),
+    QCOMPARE(remaining->property("shape").toInt(),
              static_cast<int>(FireworkShape::Star));
     QCOMPARE(window.session()->tubeShape(0), FireworkShape::Star);
     QCOMPARE(static_cast<int>(window.session()->tubeShapes().size()), 1);
@@ -1038,7 +1081,7 @@ void UiWalkthroughTest::sixTubeShapeSelectorsKeepBoardGeometry() {
         int visible = 0;
         for (int tube = 0; tube < 6; ++tube) {
             QCOMPARE(board->tubeCenter(tube), centers[tube]);
-            auto* combo = board->findChild<QComboBox*>(QStringLiteral("shapeCombo%1").arg(tube));
+            auto* combo = board->findChild<QPushButton*>(QStringLiteral("shapeBadge%1").arg(tube));
             if (!combo) {
                 continue;
             }
@@ -1135,7 +1178,17 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
     auto* edit = window.findChild<QLineEdit*>(QStringLiteral("customTextEdit"));
     QVERIFY(edit != nullptr);
     // Exercise a scrolled viewport even on platforms where the full grid fits.
-    shopScroll->setMaximumHeight(450);
+    auto* tabs = window.findChild<QTabBar*>("shopCategories");
+    QVERIFY(tabs && tabs->count() == 6);
+    for (int i = 0; i < 6; ++i) {
+        tabs->setCurrentIndex(i);
+        int visible = 0;
+        auto* grid = shopScroll->widget()->layout();
+        for (int j = 0; j < grid->count(); ++j)
+            visible += grid->itemAt(j)->widget()->isVisible();
+        QCOMPARE(visible, 2);
+    }
+    shopScroll->setMaximumHeight(215);
     QTest::qWait(40);
     shopScroll->ensureWidgetVisible(findButton(window, "buyTextButton"));
     edit->setText(QStringLiteral("新年"));
@@ -1149,10 +1202,11 @@ void UiWalkthroughTest::purchaseSaveFailureRetriesOnce() {
     };
     const QRect scrollGeometry = shopScroll->geometry();
     const auto originalCards = cardRects();
-    QCOMPARE(originalCards.size(), std::size_t(6));
+    QCOMPARE(originalCards.size(), std::size_t(12));
     const int scrollPosition = shopScroll->verticalScrollBar()->value();
     QVERIFY(scrollPosition > 0);
     const auto verifyGrid = [&]() {
+        QCOMPARE(tabs->currentIndex(), 5);
         QCOMPARE(shopScroll->geometry(), scrollGeometry);
         QCOMPARE(cardRects(), originalCards);
         QCOMPARE(shopScroll->verticalScrollBar()->value(), scrollPosition);
@@ -1323,11 +1377,13 @@ void UiWalkthroughTest::customTextValidationAndCrossRunUse() {
     clickButton(window, "shopBackButton");
     QCOMPARE(window.currentPageName(), QStringLiteral("sortingPage"));
     solveLevelOne(window);
-    auto* combo0 = window.findChild<QComboBox*>(QStringLiteral("shapeCombo0"));
+    auto* combo0 = window.findChild<QPushButton*>(QStringLiteral("shapeBadge0"));
     QVERIFY(combo0 != nullptr);
-    const int textIndex = combo0->findData(static_cast<int>(FireworkShape::Text));
-    QVERIFY(textIndex >= 0);
-    QCOMPARE(combo0->itemText(textIndex), QStringLiteral("文字 · 新年"));
+    combo0->click();
+    auto* textOption = combo0->findChild<QPushButton*>("choice3");
+    QVERIFY(textOption && textOption->text().contains("新年"));
+    combo0->findChild<QFrame*>("shapePalette")->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     chooseShape(combo0, FireworkShape::Text);
     QTest::qWait(60);
 
@@ -1350,10 +1406,10 @@ void UiWalkthroughTest::customTextValidationAndCrossRunUse() {
     QVERIFY(window.session()->completionOrder().size() == 1);
     const int greenTube = window.session()->completedTubeFor(Color::Green);
     QVERIFY(greenTube >= 0);
-    auto* greenCombo = window.findChild<QComboBox*>(
-        QStringLiteral("shapeCombo%1").arg(greenTube));
+    auto* greenCombo = window.findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(greenTube));
     QVERIFY(greenCombo != nullptr);
-    QVERIFY(greenCombo->findData(static_cast<int>(FireworkShape::Text)) >= 0);
+    QVERIFY(!greenCombo->icon().isNull());
     QCOMPARE(QString::fromStdString(window.progress().customText), QStringLiteral("新年"));
 }
 
@@ -1532,8 +1588,8 @@ void UiWalkthroughTest::resumeAfterRestartRestoresRun() {
         clickTube(window, 1);
         clickTube(window, 0);  // a fourth move saves 3 s of time
         QTest::qWait(200);
-        auto* combo = window.findChild<QComboBox*>(
-            QStringLiteral("shapeCombo%1").arg(tube));
+        auto* combo = window.findChild<QPushButton*>(
+            QStringLiteral("shapeBadge%1").arg(tube));
         QVERIFY(combo != nullptr);
         chooseShape(combo, FireworkShape::Star);
         QTest::qWait(80);
@@ -1618,8 +1674,8 @@ void UiWalkthroughTest::generatedRunRestoresAfterRestart() {
         const int completedTube =
             window.session()->completedTubeFor(window.session()->completionOrder().front());
         QVERIFY(completedTube >= 0);
-        auto* combo = window.findChild<QComboBox*>(
-            QStringLiteral("shapeCombo%1").arg(completedTube));
+        auto* combo = window.findChild<QPushButton*>(
+            QStringLiteral("shapeBadge%1").arg(completedTube));
         QVERIFY(combo != nullptr);
         chooseShape(combo, FireworkShape::Text);
         QTest::qWait(100);
@@ -1838,25 +1894,77 @@ void UiWalkthroughTest::shopPreviewsAreFreeAndTrialsDoNotEquip() {
 
 void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay_data() {
     QTest::addColumn<bool>("lakeside");
-    QTest::newRow("night sky") << false;
-    QTest::newRow("lake") << true;
+    QTest::addColumn<bool>("letter");
+    QTest::newRow("night sky") << false << false;
+    QTest::newRow("lake") << true << false;
+    QTest::newRow("letter") << true << true;
 }
 
 void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
     QFETCH(bool, lakeside);
+    QFETCH(bool, letter);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("progress.json"));
     seedSave(path, lakeside ? gearedProgress() : newProgress());
     MainWindow window(std::make_unique<SaveStore>(path));
     window.show();
+    const QString phrase = QStringLiteral("夏夜烟花寄语");
+    if (letter) {
+        clickButton(window, "sortingShopButton");
+        window.findChild<QTabBar*>("shopCategories")->setCurrentIndex(5);
+        auto* edit = window.findChild<QLineEdit*>("letterTextEdit");
+        QVERIFY(edit);
+        QTRY_VERIFY(edit->isVisible() && edit->isEnabled());
+        edit->setText(phrase);
+        QCOMPARE(edit->text(), phrase);
+        QVERIFY(hasDisplayableTextOutline(phrase));
+        clickButton(window, "buyLetterButton");
+        QVERIFY2(isVisible(window, "confirmTextPurchaseButton"),
+                 qPrintable(labelText(window, "shopMessage")));
+        clickButton(window, "confirmTextPurchaseButton");
+        QVERIFY2(ownsItem(window.progress(), kLetterItemId),
+                 qPrintable(labelText(window, "shopMessage")));
+        QCOMPARE(window.progress().letterText, phrase.toStdString());
+        clickButton(window, "shopBackButton");
+    }
     solveLevelOne(window);
+    if (letter) {
+        auto* badge = window.findChild<QPushButton*>("shapeBadge0");
+        QVERIFY(badge);
+        chooseShape(badge, FireworkShape::Letter);
+    }
     auto* canvas = window.settlementPage()->fireworks();
+    auto checkLetter = [&] {
+        const auto& shot = canvas->arrangement().shots.front();
+        QCOMPARE(shot.shape, FireworkShape::Letter);
+        QCOMPARE(shot.text, phrase);
+        const auto geometry = canvas->geometryAt(0);
+        const auto targets = buildTargets(shot, geometry);
+        QVERIFY(!targets.textPath.isEmpty());
+        auto reference = targets;
+        reference.textPath.setFillRule(Qt::WindingFill);
+        for (int age : {320, 700, 1220}) {
+            const qreal progress = qreal(age - FireworksWidget::kShotRiseMs) /
+                (FireworksWidget::kShotDurationMs - FireworksWidget::kShotRiseMs);
+            auto render = [&](const BurstTargets& burst) {
+                QImage frame(canvas->size(), QImage::Format_ARGB32_Premultiplied);
+                frame.fill(Qt::black);
+                QPainter painter(&frame);
+                paintBurst(painter, geometry, shot, burst, progress);
+                paintReflection(painter, geometry, shot, burst, progress);
+                painter.end();
+                return frame;
+            };
+            QCOMPARE(render(targets), render(reference));
+        }
+    };
     QSignalSpy finished(canvas, &FireworksWidget::sequenceFinished);
     QSignalSpy started(canvas, &FireworksWidget::burstStarted);
     clickButton(window, "deliverButton");
     QVERIFY(canvas->isPlaying());
     QCOMPARE(canvas->lakeside(), lakeside);
+    if (letter) checkLetter();
     const int balance = window.progress().balance;
     QVERIFY(finished.wait(4000));
     const QPixmap captured = canvas->grab();
@@ -1880,6 +1988,7 @@ void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
     QVERIFY(canvas->isPlaying());
     QCOMPARE(started.count(), 1);
     QCOMPARE(started.first().first().toInt(), 0);
+    if (letter) checkLetter();
     QVERIFY(finished.wait(4000));
     QCOMPARE(canvas->grab().toImage().copy(interior).convertToFormat(expected.format()), expected);
     QCOMPARE(window.progress().balance, balance);
@@ -2128,7 +2237,8 @@ void UiWalkthroughTest::tenTubeEightColorShowAndShapeControls() {
     const QString path = dir.filePath(QStringLiteral("progress.json"));
     ProgressState seeded = gearedProgress(56);
     seeded.maxUnlockedLevel = 56;
-    seeded.equippedItems.clear();
+    seeded.equippedItems = {kWorkshopItemId, kLanternItemId, kPaperItemId};
+    seeded.ownedItems.insert(seeded.equippedItems.begin(), seeded.equippedItems.end());
     seedSave(path, seeded);
 
     MainWindow window(std::make_unique<SaveStore>(path));
@@ -2236,8 +2346,8 @@ void UiWalkthroughTest::tenTubeEightColorShowAndShapeControls() {
             continue;
         }
         ++completedTubes;
-        auto* combo = board->findChild<QComboBox*>(
-            QStringLiteral("shapeCombo%1").arg(tube));
+        auto* combo = board->findChild<QPushButton*>(
+            QStringLiteral("shapeBadge%1").arg(tube));
         QVERIFY(combo != nullptr);
         QVERIFY(combo->isVisible());
         QCOMPARE(combo->geometry(), board->shapeSelectorRect(tube));
@@ -2249,9 +2359,35 @@ void UiWalkthroughTest::tenTubeEightColorShowAndShapeControls() {
     const int firstTube =
         window.session()->completedTubeFor(window.session()->completionOrder().front());
     QVERIFY(firstTube >= 0);
-    auto* firstCombo = board->findChild<QComboBox*>(
-        QStringLiteral("shapeCombo%1").arg(firstTube));
+    auto* firstCombo = board->findChild<QPushButton*>(
+        QStringLiteral("shapeBadge%1").arg(firstTube));
     QVERIFY(firstCombo != nullptr);
+    saveScreenshot(&window, "workshop");
+    clickTube(window, firstTube);
+    auto* palette = firstCombo->findChild<QFrame*>("shapePalette");
+    QVERIFY(palette && palette->isVisible());
+    auto* choice = palette->findChild<QPushButton*>("choice2");
+    QVERIFY(choice);
+    QEnterEvent hover(choice->rect().center(), {}, {});
+    QApplication::sendEvent(choice, &hover);
+    QTest::qWait(380);
+    QVERIFY(palette->findChild<FireworksWidget*>()->isPlaying());
+    saveScreenshot(palette, "trial");
+    palette->findChild<QCheckBox*>("applyAll")->setChecked(true);
+    choice->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCOMPARE(window.session()->tubeShapes().size(), std::size_t(8));
+    for (const auto& entry : window.session()->tubeShapes()) QCOMPARE(entry.second, FireworkShape::Star);
+    firstCombo->click();
+    firstCombo->findChild<QPushButton*>("shuffle")->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    for (const auto& entry : window.session()->tubeShapes())
+        QVERIFY(entry.second == FireworkShape::Star || entry.second == FireworkShape::Text ||
+                entry.second == FireworkShape::Circle);
+    firstCombo->click();
+    firstCombo->findChild<QPushButton*>("followDefault")->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCOMPARE(window.session()->tubeShape(firstTube), FireworkShape::Default);
     chooseShape(firstCombo, FireworkShape::Text);
     QTest::qWait(60);
     QCOMPARE(window.session()->tubeShape(firstTube), FireworkShape::Text);

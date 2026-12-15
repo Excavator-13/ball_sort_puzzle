@@ -1,3 +1,4 @@
+#include <QTabBar>
 #include "ui/ShopPage.h"
 
 #include "ui/FireworksWidget.h"
@@ -42,6 +43,12 @@ QLabel* makeLabel(const QString& text, const char* objectName = nullptr) {
 }
 
 QString sceneEffect(const std::string& id) {
+    if (id == kLanternItemId) return sceneEffect(kLampItemId);
+    if (id == kWorkshopItemId) return sceneEffect(kWoodItemId);
+    if (id == kPaperItemId) return sceneEffect(kWrapperItemId);
+    if (id == kSakuraItemId) return sceneEffect(kStarItemId);
+    if (id == kFestivalItemId) return sceneEffect(kLakeItemId);
+    if (id == kLetterItemId) return sceneEffect(kTextItemId);
     if (id == kLampItemId) {
         return QStringLiteral("分拣盘面");
     }
@@ -234,7 +241,14 @@ void ShopPage::buildUi() {
 
     auto* title = makeLabel(QStringLiteral("外观商店"), "pageTitle");
     title->setObjectName(QStringLiteral("shopTitle"));
-    header->addWidget(title, 1);
+    header->addWidget(title);
+    auto* tabs = new QTabBar;
+    tabs->setObjectName("shopCategories");
+    tabs->setDrawBase(false);
+    tabs->setStyleSheet("QTabBar::tab {padding:8px;color:#ebcda2;} QTabBar::tab:selected {color:#ffda87;border-bottom:2px solid #ffba68;}");
+    for (auto label : {"灯饰","工作台","筒纸","形状","场景","文字"})
+        tabs->addTab(QString::fromUtf8(label));
+    header->addWidget(tabs, 1);
 
     auto* balanceBox = new QFrame();
     balanceBox->setObjectName(QStringLiteral("card"));
@@ -318,13 +332,38 @@ void ShopPage::buildUi() {
                          Color::Green, QString(), true),
         QStringLiteral("Lake"), QString(), false);
 
-    grid->addWidget(lamp.buy->parentWidget(), 0, 0);
-    grid->addWidget(wood.buy->parentWidget(), 0, 1);
-    grid->addWidget(star.buy->parentWidget(), 0, 2);
-    grid->addWidget(text.buy->parentWidget(), 1, 0);
-    grid->addWidget(wrapper.buy->parentWidget(), 1, 1);
-    grid->addWidget(lake.buy->parentWidget(), 1, 2);
+    auto art = [](QString name) {
+        auto* label = new QLabel;
+        label->setAlignment(Qt::AlignCenter);
+        label->setPixmap(QPixmap(":/assets/" + name + ".png").scaled(320, 158, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        return label;
+    };
+    addCard(kLanternItemId, "夏祭提灯", art("lantern"), "Lantern", {}, false);
+    addCard(kWorkshopItemId, "夏夜工坊", art("workshop"), "Workshop", {}, false);
+    addCard(kPaperItemId, "樱花和纸", art("paper"), "Paper", {}, false);
+    auto* sakura = makeBurstPreview(this, "sakuraPreview", FireworkShape::Sakura, Color::Red, {}, false);
+    addCard(kSakuraItemId, "樱花烟花", sakura, "Sakura", "previewSakuraButton", false);
+    connect(sakura, &FireworksWidget::sequenceFinished, sakura,
+            [sakura, sample = sakura->arrangement()] { sakura->showStatic(sample); });
+    auto* festival = makeBurstPreview(this, "festivalPreview", FireworkShape::Sakura, Color::Yellow, {}, false);
+    auto scene = festival->arrangement();
+    scene.festival = true;
+    festival->showStatic(scene);
+    addCard(kFestivalItemId, "夏祭之夜", festival, "Festival", {}, false);
+    auto* letter = makeBurstPreview(this, "letterPreview", FireworkShape::Letter, Color::Red, "花火", false);
+    addCard(kLetterItemId, "花笺寄语", letter, "Letter", "previewLetterButton", true);
+    connect(letter, &FireworksWidget::sequenceFinished, this, &ShopPage::updateTextPreview);
 
+    int column = 0;
+    for (const auto& item : shopItems())
+        grid->addWidget(cards_.at(item.id).buy->parentWidget(), 0, column++ % 2);
+    auto select = [this](int category) {
+        resetPendingTextPurchase();
+        for (const auto& item : shopItems())
+            cards_.at(item.id).buy->parentWidget()->setVisible(int(item.category) == category);
+    };
+    connect(tabs, &QTabBar::currentChanged, this, select);
+    select(0);
     scroll->setWidget(content);
     root->addWidget(scroll, 1);
 }
@@ -369,7 +408,7 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
         auto* editRow = new QHBoxLayout();
         editRow->setSpacing(6);
         state.textEdit = new QLineEdit();
-        state.textEdit->setObjectName(QStringLiteral("customTextEdit"));
+        state.textEdit->setObjectName(id == kLetterItemId ? "letterTextEdit" : "customTextEdit");
         state.textEdit->setPlaceholderText(QStringLiteral("1–6 字"));
         state.textEdit->setMaxLength(24);
         state.textEdit->setMinimumHeight(28);
@@ -377,13 +416,14 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
         state.trial = new QPushButton(QStringLiteral("试放"));
         state.trial->setObjectName(trialObjectName);
         state.trial->setCursor(Qt::PointingHandCursor);
-        connect(state.trial, &QPushButton::clicked, this, &ShopPage::playTextPreview);
+        connect(state.trial, &QPushButton::clicked, this, [this, id] { playTextPreview(id); });
         editRow->addWidget(state.trial);
         layout->addLayout(editRow);
 
         connect(state.textEdit, &QLineEdit::textEdited, this,
                 [this](const QString&) { updateTextPreview(); });
 
+        if (!textPrompt_) {
         textPrompt_ = new QFrame(this);
         textPrompt_->setObjectName(QStringLiteral("textPurchasePrompt"));
         textPrompt_->setStyleSheet(
@@ -410,7 +450,7 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
             if (textPrompt_ != nullptr) {
                 textPrompt_->hide();
             }
-            emit buyRequested(QString::fromLatin1(kTextItemId), text);
+            emit buyRequested(QString::fromStdString(pendingId_), text);
         });
         promptLayout->addWidget(textConfirmButton_);
         textCancelButton_ = new QPushButton(QStringLiteral("取消"));
@@ -420,13 +460,18 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
                 &ShopPage::resetPendingTextPurchase);
         promptLayout->addWidget(textCancelButton_);
         textPrompt_->hide();
+        }
     } else if (!trialObjectName.isEmpty()) {
         auto* trialRow = new QHBoxLayout();
         trialRow->addStretch(1);
         state.trial = new QPushButton(QStringLiteral("试放"));
         state.trial->setObjectName(trialObjectName);
         state.trial->setCursor(Qt::PointingHandCursor);
-        connect(state.trial, &QPushButton::clicked, this, &ShopPage::playStarPreview);
+        connect(state.trial, &QPushButton::clicked, this, [this, id] {
+            if (id == kSakuraItemId)
+                cards_.at(id).burstPreview->playSingle(Color::Red, FireworkShape::Sakura);
+            else playStarPreview();
+        });
         trialRow->addWidget(state.trial);
         layout->addLayout(trialRow);
     }
@@ -470,6 +515,12 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
 }
 
 QString ShopPage::itemName(const std::string& id) const {
+    if (id == kLanternItemId) return "夏祭提灯";
+    if (id == kWorkshopItemId) return "夏夜工坊";
+    if (id == kPaperItemId) return "樱花和纸";
+    if (id == kSakuraItemId) return "樱花烟花";
+    if (id == kFestivalItemId) return "夏祭之夜";
+    if (id == kLetterItemId) return "花笺寄语";
     if (id == kLampItemId) {
         return QStringLiteral("工作台灯牌");
     }
@@ -491,8 +542,8 @@ QString ShopPage::itemName(const std::string& id) const {
     return QStringLiteral("外观");
 }
 
-QString ShopPage::draftText() const {
-    const auto found = cards_.find(kTextItemId);
+QString ShopPage::draftText(const std::string& id) const {
+    const auto found = cards_.find(id);
     if (found == cards_.end() || found->second.textEdit == nullptr) {
         return QString();
     }
@@ -500,22 +551,24 @@ QString ShopPage::draftText() const {
 }
 
 void ShopPage::updateTextPreview() {
-    const auto found = cards_.find(kTextItemId);
+    for (auto id : {kTextItemId, kLetterItemId}) {
+    const auto found = cards_.find(id);
     if (found == cards_.end() || found->second.burstPreview == nullptr) {
         return;
     }
-    const bool owned = ownsItem(progress_, kTextItemId);
-    const QString text = owned ? QString::fromStdString(progress_.customText)
-                               : draftText();
+    const bool owned = ownsItem(progress_, id);
+    const QString text = owned ? QString::fromStdString(id == kLetterItemId ? progress_.letterText : progress_.customText)
+                               : draftText(id);
     ShowArrangement arrangement;
     FireworkShot shot;
     shot.color = Color::Red;
-    shot.shape = FireworkShape::Text;
+    shot.shape = id == kLetterItemId ? FireworkShape::Letter : FireworkShape::Text;
     shot.text = text.isEmpty() ? QStringLiteral("新年") : text;
     shot.x = 0.5;
     shot.y = 0.46;
     arrangement.shots.push_back(shot);
     found->second.burstPreview->showStatic(arrangement);
+    }
 }
 
 void ShopPage::onBuyClicked(const std::string& id) {
@@ -523,9 +576,10 @@ void ShopPage::onBuyClicked(const std::string& id) {
         setMessage(QStringLiteral("这件外观已经拥有，不会重复扣款。"), false);
         return;
     }
-    if (id == kTextItemId) {
+    if (id == kTextItemId || id == kLetterItemId) {
+        pendingId_ = id;
         resetPendingTextPurchase();
-        const QString text = draftText();
+        const QString text = draftText(id);
         const TextValidation validation = validateCustomText(text.toStdString());
         if (validation != TextValidation::Ok || !hasDisplayableTextOutline(text)) {
             if (validation == TextValidation::Empty) {
@@ -605,7 +659,7 @@ void ShopPage::refreshCard(CardState& card) {
 
     if (card.textEdit != nullptr) {
         if (owned) {
-            card.textEdit->setText(QString::fromStdString(progress_.customText));
+            card.textEdit->setText(QString::fromStdString(card.id == kLetterItemId ? progress_.letterText : progress_.customText));
             card.textEdit->setEnabled(false);
             card.textEdit->setToolTip(QStringLiteral("购买后文字固定，可跨局重复选用。"));
         } else {
@@ -675,14 +729,14 @@ void ShopPage::playStarPreview() {
     found->second.burstPreview->playSingle(Color::Yellow, FireworkShape::Star);
 }
 
-void ShopPage::playTextPreview() {
-    const auto found = cards_.find(kTextItemId);
+void ShopPage::playTextPreview(const std::string& id) {
+    const auto found = cards_.find(id);
     if (found == cards_.end() || found->second.burstPreview == nullptr) {
         return;
     }
-    const bool owned = ownsItem(progress_, kTextItemId);
-    const QString text = owned ? QString::fromStdString(progress_.customText)
-                               : draftText();
+    const bool owned = ownsItem(progress_, id);
+    const QString text = owned ? QString::fromStdString(id == kLetterItemId ? progress_.letterText : progress_.customText)
+                               : draftText(id);
     if (text.isEmpty()) {
         setMessage(QStringLiteral("先输入 1–6 个字的短句，再试放文字烟花。"), true);
         return;
@@ -692,35 +746,14 @@ void ShopPage::playTextPreview() {
         setMessage(QStringLiteral("这句文字暂时不能燃放，请改成 1–6 个可显示的字。"), true);
         return;
     }
-    found->second.burstPreview->playSingle(Color::Red, FireworkShape::Text, text);
+    found->second.burstPreview->playSingle(Color::Red, id == kLetterItemId ? FireworkShape::Letter : FireworkShape::Text, text);
 }
 
 void ShopPage::hideEvent(QHideEvent* event) {
     for (auto& entry : cards_) {
         if (entry.second.burstPreview != nullptr) {
-            entry.second.burstPreview->stop();
-            if (entry.first == kStarItemId) {
-                ShowArrangement arrangement;
-                FireworkShot shot;
-                shot.color = Color::Yellow;
-                shot.shape = FireworkShape::Star;
-                shot.x = 0.5;
-                shot.y = 0.46;
-                arrangement.shots.push_back(shot);
-                entry.second.burstPreview->showStatic(arrangement);
-            } else if (entry.first == kTextItemId) {
-                updateTextPreview();
-            } else if (entry.first == kLakeItemId) {
-                ShowArrangement arrangement;
-                arrangement.lakeside = true;
-                FireworkShot shot;
-                shot.color = Color::Green;
-                shot.shape = FireworkShape::Circle;
-                shot.x = 0.5;
-                shot.y = 0.36;
-                arrangement.shots.push_back(shot);
-                entry.second.burstPreview->showStatic(arrangement);
-            }
+            auto* preview = entry.second.burstPreview;
+            preview->showStatic(preview->arrangement());
         }
     }
     resetPendingTextPurchase();

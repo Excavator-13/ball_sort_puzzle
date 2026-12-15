@@ -28,10 +28,21 @@ jobs:
             mingw-w64-ucrt-x86_64-qt6-base
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIREWORKS_TEST_REPORTS=ON
 
       - name: Build
         run: cmake --build build
+
+      - name: Provide Simplified Chinese glyphs for offscreen Qt tests
+        shell: pwsh
+        run: |
+          $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'
+          curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 180 -o $font https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download test font' }
+          if ((git hash-object --no-filters $font) -ne 'dc15562470b4f842321894787a0d066879ccff8b') {
+            throw 'Unexpected Noto Sans CJK SC font content'
+          }
+          "FIREWORKS_TEST_FONT=$font" >> $env:GITHUB_ENV
 
       - name: Test
         run: |
@@ -40,28 +51,35 @@ jobs:
           else
             status=$?
           fi
-          if [[ -f build/Testing/Temporary/LastTest.log ]]; then
-            awk '{
-              sub(/\r$/, "")
-            }
-            /^[0-9]+\/[0-9]+ Test:/ { test = $0; output = ""; next }
-            /^Test Failed\./ {
-              message = test "\n" output
-              gsub(/%/, "%25", message)
-              gsub(/\n/, "%0A", message)
-              print "::error::" message
-              next
-            }
-            test && !/^(PASS|QWARN|QDEBUG|QINFO)/ && length(output) < 8000 {
-              output = output $0 "\n"
-            }' build/Testing/Temporary/LastTest.log
-          fi
+          for report in build/test-reports/*.txt; do
+            [[ -s "$report" ]] || continue
+            echo "::group::$report"
+            cat "$report"
+            echo "::endgroup::"
+            awk '
+              function emit() {
+                if (message == "") return
+                gsub(/%/, "%25", message)
+                gsub(/\n/, "%0A", message)
+                print "::error::" message
+                message = ""
+              }
+              { sub(/\r$/, "") }
+              /^[^[:space:]]/ { emit() }
+              /^(FAIL!|QFATAL|XPASS)/ { message = $0; next }
+              message != "" && length(message) < 8000 { message = message "\n" $0 }
+              END { emit() }
+            ' "$report"
+          done
           exit "$status"
 
-      - name: Upload screenshots on failure
+      - name: Upload test reports and screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: windows-test-output
-          path: build/screenshots
-          if-no-files-found: ignore
+          path: |
+            build/test-reports
+            build/Testing/Temporary/LastTest.log
+            build/screenshots
+          if-no-files-found: warn

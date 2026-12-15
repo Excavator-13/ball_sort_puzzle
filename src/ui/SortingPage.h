@@ -12,7 +12,7 @@
 class QLabel;
 class QPushButton;
 class QCheckBox;
-class QComboBox;
+
 class QFrame;
 class QGridLayout;
 class QTimer;
@@ -30,12 +30,15 @@ class SortingPage : public QWidget {
 
 public:
     struct Loadout {
+        bool sakura = false, sakuraEquipped = false, letter = false, letterFirst = false;
+        QString letterText;
         bool starOwned = false;
         bool starEquipped = false;
         bool textOwned = false;
         QString customText;
 
         FireworkShape defaultShape() const {
+            if (sakuraEquipped) return FireworkShape::Sakura;
             return starEquipped ? FireworkShape::Star : FireworkShape::Circle;
         }
     };
@@ -85,7 +88,9 @@ private:
     Loadout loadout_;
     qint64 balance_ = 0;
     std::vector<int> configTubes_;
-    std::map<int, QComboBox*> shapeCombos_;
+    std::map<int, QPushButton*> badges_;
+    void openPalette(int tube);
+    void refreshBadges();
 
     QLabel* title_ = nullptr;
     QLabel* balanceLabel_ = nullptr;

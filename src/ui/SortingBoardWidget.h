@@ -24,6 +24,12 @@ public:
     void setSession(SortingSession* session);
     SortingSession* session() const { return session_; }
     void setLampOwned(bool owned);
+    void setFestival(bool lights, bool room, bool paper) {
+        lantern_ = lights;
+        workshop_ = room;
+        paper_ = paper;
+        update();
+    }
     bool lampOwned() const { return lamp_; }
     void setWoodOwned(bool owned);
     bool woodOwned() const { return wood_; }
@@ -75,6 +81,7 @@ private:
     bool visuallyComplete(int index) const;
 
     SortingSession* session_ = nullptr;
+    bool lantern_ = false, workshop_ = false, paper_ = false;
     bool lamp_ = false;
     bool wood_ = false;
     bool redGold_ = false;

@@ -64,6 +64,33 @@ private slots:
     void saveAndLoadRoundTrip();
     void savedJsonIsVersioned();
     void earlierV2SaveDoesNotAssumeFinalLevelCompleted();
+    void upgradeFestival() {
+        QTemporaryDir dir;
+        auto path = dir.filePath("progress.json");
+        SaveStore store(path);
+        auto state = richProgress();
+        auto run = richRun();
+        auto legacy = progressToJson(state);
+        legacy.remove("letterText");
+        auto payload = runToJson(run);
+        payload["tubeShapes"] = QJsonArray{QJsonObject{{"tube", 0}, {"shape", "star"}}};
+        writeJson(path, {{"version", 3}, {"progress", legacy}, {"run", payload}});
+        auto old = store.load();
+        QCOMPARE(old.state, state);
+        QVERIFY(old.run && *old.run == run);
+        state = evaluatePurchase(state, kLetterItemId, "夏夜").candidate;
+        run.tubeShapes.front().shape = FireworkShape::Letter;
+        auto backup = dir.filePath("progress.v3.backup.json");
+        QVERIFY(QDir().mkdir(backup));
+        QVERIFY(!store.save(SaveData{state, run}));
+        QCOMPARE(store.load().state, old.state);
+        QVERIFY(QDir().rmdir(backup));
+        QVERIFY(store.save(SaveData{state, run}));
+        QVERIFY(QFile::exists(backup));
+        auto loaded = SaveStore(path).load();
+        QCOMPARE(loaded.state, state);
+        QVERIFY(loaded.run && *loaded.run == run);
+    }
     void version2MigrationDependsOnFinalMarker_data();
     void version2MigrationDependsOnFinalMarker();
     void version2BackupIsPreservedBeforeV3Save();
