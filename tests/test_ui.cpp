@@ -1901,9 +1901,18 @@ void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
     if (letter) {
         clickButton(window, "sortingShopButton");
         window.findChild<QTabBar*>("shopCategories")->setCurrentIndex(5);
-        window.findChild<QLineEdit*>("letterTextEdit")->setText(phrase);
+        auto* edit = window.findChild<QLineEdit*>("letterTextEdit");
+        QVERIFY(edit);
+        QTRY_VERIFY(edit->isVisible() && edit->isEnabled());
+        edit->setText(phrase);
+        QCOMPARE(edit->text(), phrase);
+        QVERIFY(hasDisplayableTextOutline(phrase));
         clickButton(window, "buyLetterButton");
+        QVERIFY2(isVisible(window, "confirmTextPurchaseButton"),
+                 qPrintable(labelText(window, "shopMessage")));
         clickButton(window, "confirmTextPurchaseButton");
+        QVERIFY2(ownsItem(window.progress(), kLetterItemId),
+                 qPrintable(labelText(window, "shopMessage")));
         QCOMPARE(window.progress().letterText, phrase.toStdString());
         clickButton(window, "shopBackButton");
     }
