@@ -17,7 +17,9 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QStringList>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -222,6 +224,11 @@ FireworksWidget* makeBurstPreview(QWidget* parent, const char* objectName,
 
 ShopPage::ShopPage(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("shopPage"));
+    messageTimer_ = new QTimer(this);
+    messageTimer_->setSingleShot(true);
+    messageTimer_->setInterval(3000);
+    messageTimer_->setTimerType(Qt::PreciseTimer);
+    connect(messageTimer_, &QTimer::timeout, this, &ShopPage::clearOrdinaryMessage);
     buildUi();
     refresh();
 }
@@ -245,7 +252,15 @@ void ShopPage::buildUi() {
     auto* tabs = new QTabBar;
     tabs->setObjectName("shopCategories");
     tabs->setDrawBase(false);
-    tabs->setStyleSheet("QTabBar::tab {padding:8px;color:#ebcda2;} QTabBar::tab:selected {color:#ffda87;border-bottom:2px solid #ffba68;}");
+    tabs->setStyleSheet(
+        QStringLiteral("QTabBar { background:#211613; } "
+                       "QTabBar::tab { padding:8px 10px; color:#ebcda2; "
+                       "background-color:#2b1d18; border:1px solid #4a3328; "
+                       "border-radius:8px; margin-right:4px; } "
+                       "QTabBar::tab:hover { background-color:#3a261e; "
+                       "color:#ffda87; border-color:#6c4b39; } "
+                       "QTabBar::tab:selected { background-color:#4a2e1d; "
+                       "color:#ffda87; border-bottom:2px solid #ffba68; }"));
     for (auto label : {"灯饰","工作台","筒纸","形状","场景","文字"})
         tabs->addTab(QString::fromUtf8(label));
     header->addWidget(tabs, 1);
@@ -264,18 +279,27 @@ void ShopPage::buildUi() {
     root->addLayout(header);
 
     notice_ = new QFrame(this);
-    auto* messageRow = new QHBoxLayout(notice_);
-    messageRow->setContentsMargins(0, 0, 0, 0);
-    messageRow->setSpacing(8);
-    messageLabel_ = makeLabel(QString(), "shopMessage");
-    messageLabel_->setWordWrap(true);
-    messageRow->addWidget(messageLabel_, 1);
+    auto* noticeLayout = new QVBoxLayout(notice_);
+    noticeLayout->setContentsMargins(0, 0, 0, 0);
+    noticeLayout->setSpacing(8);
+    retryRow_ = new QWidget(notice_);
+    auto* retryLayout = new QHBoxLayout(retryRow_);
+    retryLayout->setContentsMargins(0, 0, 0, 0);
+    retryLayout->setSpacing(8);
+    saveErrorLabel_ = makeLabel(QString(), "shopSaveError");
+    saveErrorLabel_->setWordWrap(true);
+    retryLayout->addWidget(saveErrorLabel_, 1);
     retryButton_ = new QPushButton(QStringLiteral("重试保存"));
     retryButton_->setObjectName(QStringLiteral("shopRetryButton"));
     retryButton_->setCursor(Qt::PointingHandCursor);
-    retryButton_->hide();
     connect(retryButton_, &QPushButton::clicked, this, &ShopPage::retrySaveRequested);
-    messageRow->addWidget(retryButton_, 0, Qt::AlignVCenter);
+    retryLayout->addWidget(retryButton_, 0, Qt::AlignVCenter);
+    noticeLayout->addWidget(retryRow_);
+    retryRow_->hide();
+    messageLabel_ = makeLabel(QString(), "shopMessage");
+    messageLabel_->setWordWrap(true);
+    noticeLayout->addWidget(messageLabel_);
+    messageLabel_->hide();
     notice_->hide();
 
     auto* scroll = new QScrollArea();
@@ -416,12 +440,25 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
         state.trial = new QPushButton(QStringLiteral("试放"));
         state.trial->setObjectName(trialObjectName);
         state.trial->setCursor(Qt::PointingHandCursor);
-        connect(state.trial, &QPushButton::clicked, this, [this, id] { playTextPreview(id); });
+        connect(state.trial, &QPushButton::clicked, this, [this, id] { playTextTrial(id); });
         editRow->addWidget(state.trial);
         layout->addLayout(editRow);
 
+        state.collection = makeLabel(
+            QString(), id == kLetterItemId ? "letterTextsLabel" : "customTextsLabel");
+        state.collection->setFixedHeight(18);
+        state.collection->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        state.collection->setStyleSheet(
+            QStringLiteral("color:#b9a08d; font-size:11px;"));
+        layout->addWidget(state.collection);
+
         connect(state.textEdit, &QLineEdit::textEdited, this,
-                [this](const QString&) { updateTextPreview(); });
+                [this, id](const QString&) {
+                    if (messageSource_ == QString::fromStdString(id)) {
+                        clearOrdinaryMessage();
+                    }
+                    updateTextPreview();
+                });
 
         if (!textPrompt_) {
         textPrompt_ = new QFrame(this);
@@ -446,11 +483,13 @@ ShopPage::CardState& ShopPage::addCard(const std::string& id, const QString& tit
                 return;
             }
             const QString text = QString::fromStdString(pendingText_);
+            const QString id = QString::fromStdString(pendingId_);
             pendingText_.clear();
+            pendingId_.clear();
             if (textPrompt_ != nullptr) {
                 textPrompt_->hide();
             }
-            emit buyRequested(QString::fromStdString(pendingId_), text);
+            emit buyRequested(id, text);
         });
         promptLayout->addWidget(textConfirmButton_);
         textCancelButton_ = new QPushButton(QStringLiteral("取消"));
@@ -550,15 +589,28 @@ QString ShopPage::draftText(const std::string& id) const {
     return found->second.textEdit->text().trimmed();
 }
 
+QString ShopPage::previewText(const std::string& id) const {
+    const QString draft = draftText(id);
+    if (!draft.isEmpty()) {
+        return draft;
+    }
+    const auto& phrases = textPhrasesFor(progress_, id);
+    if (!phrases.empty()) {
+        return QString::fromStdString(phrases.front());
+    }
+    return QString();
+}
+
 void ShopPage::updateTextPreview() {
     for (auto id : {kTextItemId, kLetterItemId}) {
     const auto found = cards_.find(id);
     if (found == cards_.end() || found->second.burstPreview == nullptr) {
         return;
     }
-    const bool owned = ownsItem(progress_, id);
-    const QString text = owned ? QString::fromStdString(id == kLetterItemId ? progress_.letterText : progress_.customText)
-                               : draftText(id);
+    QString text = previewText(id);
+    if (text.isEmpty()) {
+        text = QStringLiteral("新年");
+    }
     ShowArrangement arrangement;
     FireworkShot shot;
     shot.color = Color::Red;
@@ -572,34 +624,37 @@ void ShopPage::updateTextPreview() {
 }
 
 void ShopPage::onBuyClicked(const std::string& id) {
-    if (ownsItem(progress_, id)) {
+    if (!isTextItem(id) && ownsItem(progress_, id)) {
         setMessage(QStringLiteral("这件外观已经拥有，不会重复扣款。"), false);
         return;
     }
-    if (id == kTextItemId || id == kLetterItemId) {
+    if (isTextItem(id)) {
         pendingId_ = id;
         resetPendingTextPurchase();
         const QString text = draftText(id);
         const TextValidation validation = validateCustomText(text.toStdString());
         if (validation != TextValidation::Ok || !hasDisplayableTextOutline(text)) {
             if (validation == TextValidation::Empty) {
-                setMessage(QStringLiteral("请先输入 1–6 个字的短句，再购买文字烟花。"), true);
+                setMessageFor(id, QStringLiteral("请先输入 1–6 个字的短句，再购买文字烟花。"), true);
             } else if (validation == TextValidation::TooLong) {
-                setMessage(QStringLiteral("短句最多 6 个字，请删减后再试。"), true);
+                setMessageFor(id, QStringLiteral("短句最多 6 个字，请删减后再试。"), true);
             } else {
-                setMessage(QStringLiteral("短句包含不可显示的字符，请换一句。"), true);
+                setMessageFor(id, QStringLiteral("短句包含不可显示的字符，请换一句。"), true);
             }
+            return;
+        }
+        if (ownsTextPhrase(progress_, id, text.toStdString())) {
+            setMessageFor(id, QStringLiteral("这句短句已收藏，不会重复扣款。"), false);
             return;
         }
         pendingText_ = text.toStdString();
         const ShopItem* item = findShopItem(id);
         if (textPrompt_ != nullptr) {
-            if (retryButton_->isHidden()) {
-                notice_->hide();
-            }
+            clearOrdinaryMessage();
             textPromptLabel_->setText(
-                QStringLiteral("购买「%1」文字烟花？扣款 %2，文字购买后固定。")
-                    .arg(text, money(item != nullptr ? item->price : 0)));
+                QStringLiteral("购买「%1」的短句「%2」？扣款 %3，收藏后可在任意订单免费选用。")
+                    .arg(itemName(id), text,
+                         money(item != nullptr ? item->price : 0)));
             textPrompt_->show();
             positionOverlay(textPrompt_);
             textPrompt_->raise();
@@ -638,10 +693,11 @@ void ShopPage::refreshCard(CardState& card) {
     const bool owned = ownsItem(progress_, card.id);
     const bool equipped = isEquipped(progress_, card.id);
     const bool canAfford = progress_.balance >= item->price;
+    const bool textItem = isTextItem(card.id);
 
     card.price->setText(money(item->price));
-    card.buy->setVisible(!owned);
-    card.buy->setEnabled(!owned);
+    card.buy->setVisible(textItem || !owned);
+    card.buy->setEnabled(textItem || !owned);
     card.status->setVisible(owned || !canAfford);
     if (owned) {
         card.status->setText(equipped ? QStringLiteral("已装备") : QStringLiteral("已卸下"));
@@ -658,14 +714,9 @@ void ShopPage::refreshCard(CardState& card) {
     card.equip->setText(equipped ? QStringLiteral("卸下") : QStringLiteral("装备"));
 
     if (card.textEdit != nullptr) {
-        if (owned) {
-            card.textEdit->setText(QString::fromStdString(card.id == kLetterItemId ? progress_.letterText : progress_.customText));
-            card.textEdit->setEnabled(false);
-            card.textEdit->setToolTip(QStringLiteral("购买后文字固定，可跨局重复选用。"));
-        } else {
-            card.textEdit->setEnabled(true);
-            card.textEdit->setToolTip(QStringLiteral("输入 1–6 个可显示的字。"));
-        }
+        card.textEdit->setEnabled(true);
+        card.textEdit->setToolTip(QString());
+        refreshCollectionLabel(card);
     }
 
     if (card.burstPreview != nullptr && owned && card.id == kTextItemId) {
@@ -674,35 +725,82 @@ void ShopPage::refreshCard(CardState& card) {
 }
 
 void ShopPage::setMessage(const QString& text, bool error) {
+    setMessageFor({}, text, error);
+}
+
+void ShopPage::setMessageFor(const std::string& sourceId, const QString& text,
+                             bool error) {
     resetPendingTextPurchase();
+    if (text.isEmpty()) {
+        clearOrdinaryMessage();
+        return;
+    }
+    messageSource_ = QString::fromStdString(sourceId);
     messageLabel_->setProperty("error", error);
     repolish(messageLabel_);
     messageLabel_->setText(text);
+    messageLabel_->show();
+    notice_->show();
+    positionOverlay(notice_);
+    notice_->raise();
+    messageTimer_->start();
+}
+
+void ShopPage::clearOrdinaryMessage() {
+    messageTimer_->stop();
+    messageSource_.clear();
+    messageLabel_->hide();
+    messageLabel_->clear();
+    if (retryRow_->isHidden()) {
+        notice_->hide();
+    } else {
+        positionOverlay(notice_);
+    }
+}
+
+void ShopPage::refreshCollectionLabel(CardState& card) {
+    if (card.collection == nullptr) {
+        return;
+    }
+    const auto& phrases = textPhrasesFor(progress_, card.id);
+    if (phrases.empty()) {
+        card.collection->setText(QStringLiteral("尚未收藏短句"));
+        return;
+    }
+    QStringList values;
+    for (const std::string& phrase : phrases) {
+        values.append(QString::fromStdString(phrase));
+    }
+    card.collection->setText(
+        QStringLiteral("已收藏：%1").arg(values.join(QStringLiteral("、"))));
+}
+
+void ShopPage::showSaveError(const QString& error) {
+    setSaveError(
+        QStringLiteral("购买未保存：%1\n余额尚未扣除，请点击“重试保存”完成购买。")
+            .arg(error));
+}
+
+void ShopPage::showEquipSaveError(const QString& error) {
+    setSaveError(
+        QStringLiteral("换装未保存：%1\n请点击“重试保存”完成这次装备变化。")
+            .arg(error));
+}
+
+void ShopPage::setSaveError(const QString& text) {
+    resetPendingTextPurchase();
+    clearOrdinaryMessage();
+    saveErrorLabel_->setText(text);
+    retryRow_->show();
     notice_->show();
     positionOverlay(notice_);
     notice_->raise();
 }
 
-void ShopPage::showSaveError(const QString& error) {
-    retryButton_->show();
-    setMessage(
-        QStringLiteral("购买未保存：%1\n余额尚未扣除，请点击“重试保存”完成购买。")
-            .arg(error),
-        true);
-}
-
-void ShopPage::showEquipSaveError(const QString& error) {
-    retryButton_->show();
-    setMessage(
-        QStringLiteral("换装未保存：%1\n请点击“重试保存”完成这次装备变化。")
-            .arg(error),
-        true);
-}
-
 void ShopPage::clearSaveError() {
-    notice_->hide();
-    messageLabel_->clear();
-    retryButton_->hide();
+    retryRow_->hide();
+    saveErrorLabel_->clear();
+    clearOrdinaryMessage();
 }
 
 void ShopPage::positionOverlay(QFrame* panel) {
@@ -729,24 +827,28 @@ void ShopPage::playStarPreview() {
     found->second.burstPreview->playSingle(Color::Yellow, FireworkShape::Star);
 }
 
-void ShopPage::playTextPreview(const std::string& id) {
+void ShopPage::playTextTrial(const std::string& id) {
+    const QString text = previewText(id);
+    if (text.isEmpty()) {
+        setMessageFor(id, QStringLiteral("先输入 1–6 个字的短句，再试放文字烟花。"), true);
+        return;
+    }
+    if (validateCustomText(text.toStdString()) != TextValidation::Ok ||
+        !hasDisplayableTextOutline(text)) {
+        setMessageFor(id, QStringLiteral("这句文字暂时不能燃放，请改成 1–6 个可显示的字。"), true);
+        return;
+    }
+    playTextPreview(id, text);
+}
+
+void ShopPage::playTextPreview(const std::string& id, const QString& text) {
     const auto found = cards_.find(id);
     if (found == cards_.end() || found->second.burstPreview == nullptr) {
         return;
     }
-    const bool owned = ownsItem(progress_, id);
-    const QString text = owned ? QString::fromStdString(id == kLetterItemId ? progress_.letterText : progress_.customText)
-                               : draftText(id);
-    if (text.isEmpty()) {
-        setMessage(QStringLiteral("先输入 1–6 个字的短句，再试放文字烟花。"), true);
-        return;
-    }
-    if (!owned && (validateCustomText(text.toStdString()) != TextValidation::Ok ||
-                   !hasDisplayableTextOutline(text))) {
-        setMessage(QStringLiteral("这句文字暂时不能燃放，请改成 1–6 个可显示的字。"), true);
-        return;
-    }
-    found->second.burstPreview->playSingle(Color::Red, id == kLetterItemId ? FireworkShape::Letter : FireworkShape::Text, text);
+    const FireworkShape shape =
+        id == kLetterItemId ? FireworkShape::Letter : FireworkShape::Text;
+    found->second.burstPreview->playSingle(Color::Red, shape, text);
 }
 
 void ShopPage::hideEvent(QHideEvent* event) {
@@ -756,6 +858,7 @@ void ShopPage::hideEvent(QHideEvent* event) {
             preview->showStatic(preview->arrangement());
         }
     }
+    clearOrdinaryMessage();
     resetPendingTextPurchase();
     QWidget::hideEvent(event);
 }

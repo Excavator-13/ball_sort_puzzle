@@ -59,6 +59,12 @@ ShowArrangement planShow(const std::vector<fireworks::Color>& colors,
                          const std::vector<fireworks::FireworkShape>& shapes,
                          const QString& customText, bool lakeside,
                          unsigned int seed, const QString& letter = {}, bool festival = false);
+/// Builds a show where every lettering shot carries its own phrase.
+ShowArrangement planShowWithTexts(
+    const std::vector<fireworks::Color>& colors,
+    const std::vector<fireworks::FireworkShape>& shapes,
+    const std::vector<QString>& texts, bool lakeside, unsigned int seed,
+    bool festival = false);
 
 /// Converts a shot's normalized position to pixels, clamping the centre so the
 /// subject stays fully inside the sky area for the given canvas.

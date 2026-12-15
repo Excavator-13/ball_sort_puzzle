@@ -82,18 +82,6 @@ bool parseProgress(const QJsonObject& object, ProgressState* state,
         return false;
     }
 
-    QString customText;
-    const QJsonValue textValue = object.value(QStringLiteral("customText"));
-    if (!textValue.isUndefined() && !textValue.isNull()) {
-        if (!textValue.isString()) {
-            if (error != nullptr) {
-                *error = formatError();
-            }
-            return false;
-        }
-        customText = textValue.toString();
-    }
-
     ProgressState parsed;
     parsed.version = kSaveVersion;
     parsed.balance = balance;
@@ -102,11 +90,80 @@ bool parseProgress(const QJsonObject& object, ProgressState* state,
         object.value(QStringLiteral("finalLevelCompleted")).toBool();
     parsed.ownedItems = std::move(owned);
     parsed.equippedItems = std::move(equipped);
-    parsed.letterText = object.value(QStringLiteral("letterText")).toString().toStdString();
-    if (validateCustomText(parsed.letterText) != TextValidation::Ok) parsed.letterText.clear();
-    parsed.customText = customText.toStdString();
-    if (validateCustomText(parsed.customText) != TextValidation::Ok) {
-        parsed.customText.clear();
+
+    const QJsonValue phrasesValue = object.value(QStringLiteral("textPhrases"));
+    if (!phrasesValue.isUndefined() && !phrasesValue.isNull()) {
+        if (!phrasesValue.isObject()) {
+            if (error != nullptr) {
+                *error = formatError();
+            }
+            return false;
+        }
+        const QJsonObject phraseMap = phrasesValue.toObject();
+        for (const char* id : {kTextItemId, kLetterItemId}) {
+            const QJsonValue value =
+                phraseMap.value(QString::fromLatin1(id));
+            if (value.isUndefined() || value.isNull()) {
+                continue;
+            }
+            if (!value.isArray()) {
+                if (error != nullptr) {
+                    *error = formatError();
+                }
+                return false;
+            }
+            auto& phrases = parsed.textPhrases[id];
+            for (const QJsonValue& phraseValue : value.toArray()) {
+                if (!phraseValue.isString()) {
+                    if (error != nullptr) {
+                        *error = formatError();
+                    }
+                    return false;
+                }
+                const std::string phrase =
+                    trimCustomText(phraseValue.toString().toStdString());
+                if (validateCustomText(phrase) != TextValidation::Ok ||
+                    !parsed.ownedItems.count(id)) {
+                    continue;
+                }
+                if (std::find(phrases.begin(), phrases.end(), phrase) ==
+                    phrases.end()) {
+                    phrases.push_back(phrase);
+                }
+            }
+        }
+    } else {
+        // Older saves stored one phrase per text style in flat fields.  Import
+        // each owned style's valid phrase once, preserving the old order.
+        for (const auto& [id, key] :
+             {std::pair<const char*, const char*>{kTextItemId, "customText"},
+              std::pair<const char*, const char*>{kLetterItemId, "letterText"}}) {
+            const QJsonValue textValue = object.value(QLatin1String(key));
+            if (textValue.isUndefined() || textValue.isNull()) {
+                continue;
+            }
+            if (!textValue.isString()) {
+                if (error != nullptr) {
+                    *error = formatError();
+                }
+                return false;
+            }
+            const std::string phrase =
+                trimCustomText(textValue.toString().toStdString());
+            if (validateCustomText(phrase) == TextValidation::Ok &&
+                parsed.ownedItems.count(id)) {
+                auto& phrases = parsed.textPhrases[id];
+                if (std::find(phrases.begin(), phrases.end(), phrase) ==
+                    phrases.end()) {
+                    phrases.push_back(phrase);
+                }
+            }
+        }
+    }
+    for (const char* id : {kTextItemId, kLetterItemId}) {
+        if (!parsed.ownedItems.count(id)) {
+            parsed.textPhrases.erase(id);
+        }
     }
     normalizeEquipment(parsed);
     *state = std::move(parsed);
@@ -126,7 +183,7 @@ bool parseLegacyProgress(const QJsonObject& object, ProgressState* state,
             state->equippedItems.insert(id);
         }
     }
-    state->customText.clear();
+    state->textPhrases.clear();
     state->finalLevelCompleted = false;
     return true;
 }
@@ -226,7 +283,15 @@ bool parseRun(const QJsonObject& object, RunSnapshot* run) {
             if (!shape || *shape == FireworkShape::Default) {
                 return false;
             }
-            parsed.tubeShapes.push_back(TubeShapeRecord{tube, *shape});
+            const QJsonValue textValue = shapeObject.value(QStringLiteral("text"));
+            if (!textValue.isUndefined() && !textValue.isNull() && !textValue.isString()) {
+                if (isTextShape(*shape)) {
+                    continue;
+                }
+                return false;
+            }
+            parsed.tubeShapes.push_back(
+                TubeShapeRecord{tube, *shape, textValue.toString().toStdString()});
         }
     }
 
@@ -294,9 +359,15 @@ QJsonObject progressToJson(const ProgressState& state) {
         equipped.append(QString::fromStdString(id));
     }
     object.insert(QStringLiteral("equippedItems"), equipped);
-    object.insert(QStringLiteral("letterText"), QString::fromStdString(state.letterText));
-    object.insert(QStringLiteral("customText"),
-                  QString::fromStdString(state.customText));
+    QJsonObject phraseMap;
+    for (const char* id : {kTextItemId, kLetterItemId}) {
+        QJsonArray phrases;
+        for (const std::string& phrase : textPhrasesFor(state, id)) {
+            phrases.append(QString::fromStdString(phrase));
+        }
+        phraseMap.insert(QString::fromLatin1(id), phrases);
+    }
+    object.insert(QStringLiteral("textPhrases"), phraseMap);
     return object;
 }
 
@@ -330,6 +401,8 @@ QJsonObject runToJson(const RunSnapshot& snapshot) {
         shape.insert(QStringLiteral("tube"), record.tube);
         shape.insert(QStringLiteral("shape"),
                      QString::fromLatin1(shapeCode(record.shape)));
+        shape.insert(QStringLiteral("text"),
+                     QString::fromStdString(record.text));
         shapes.append(shape);
     }
     object.insert(QStringLiteral("tubeShapes"), shapes);
@@ -360,7 +433,7 @@ bool SaveStore::backupLegacyIfNeeded(QString* error) {
     const QJsonDocument document = QJsonDocument::fromJson(legacyBytes);
     const int version =
         document.object().value(QStringLiteral("version")).toInt(-1);
-    if (version != 1 && version != 2 && version != 3) {
+    if (version < 1 || version >= kSaveVersion) {
         return true;
     }
 
@@ -418,7 +491,7 @@ SaveLoadResult SaveStore::load() const {
         return result;
     }
     const int version = versionValue.toInt(-1);
-    if (version != 1 && version != 2 && version != 3 && version != kSaveVersion) {
+    if (version < 1 || version > kSaveVersion) {
         result.ok = false;
         result.error = QStringLiteral("存档版本不受支持");
         return result;
@@ -453,6 +526,9 @@ SaveLoadResult SaveStore::load() const {
         }
         result.migratedFromV2 = true;
     }
+    if (version == 4) {
+        result.migratedFromV4 = true;
+    }
 
     int savedGeneratorVersion = kLevelGeneratorVersion;
     if (version >= 3) {
@@ -481,6 +557,43 @@ SaveLoadResult SaveStore::load() const {
                 // generator; keep the out-of-run state and drop only the run.
                 result.runDiscarded = true;
             } else {
+                // Older runs recorded the style but not the phrase.  Bind that
+                // style's migrated legacy phrase; for every version, an empty
+                // or unowned phrase only resets its own tube to the default.
+                const auto styleFor = [](FireworkShape shape) -> const char* {
+                    if (shape == FireworkShape::Text) return kTextItemId;
+                    if (shape == FireworkShape::Letter) return kLetterItemId;
+                    return nullptr;
+                };
+                std::vector<TubeShapeRecord> normalized;
+                normalized.reserve(run.tubeShapes.size());
+                for (TubeShapeRecord record : run.tubeShapes) {
+                    if (!isTextShape(record.shape)) {
+                        record.text.clear();
+                        normalized.push_back(std::move(record));
+                        continue;
+                    }
+                    const char* styleId = styleFor(record.shape);
+                    if (styleId == nullptr) {
+                        continue;
+                    }
+                    std::string phrase = trimCustomText(record.text);
+                    if (phrase.empty() && version < kSaveVersion) {
+                        const auto& phrases = textPhrasesFor(result.state, styleId);
+                        if (!phrases.empty()) {
+                            phrase = phrases.front();
+                        }
+                    }
+                    if (phrase.empty() ||
+                        validateCustomText(phrase) != TextValidation::Ok ||
+                        !result.state.ownedItems.count(styleId) ||
+                        !ownsTextPhrase(result.state, styleId, phrase)) {
+                        continue;
+                    }
+                    record.text = phrase;
+                    normalized.push_back(std::move(record));
+                }
+                run.tubeShapes = std::move(normalized);
                 result.run = std::move(run);
             }
         } else {

@@ -129,13 +129,17 @@ void MainWindow::loadAndStart() {
             false);
     } else if (loaded.migratedFromV1) {
         sorting_->setMessage(
-            QStringLiteral("旧版存档已升级到 v3：余额、已购外观与开放关卡已保留，"
+            QStringLiteral("旧版存档已升级到 v5：余额、已购外观与开放关卡已保留，"
                            "已购灯牌和星形默认启用。"),
             false);
     } else if (loaded.migratedFromV2) {
         sorting_->setMessage(
-            QStringLiteral("旧版存档已升级到 v3：余额、外观和未完成订单已保留；"
+            QStringLiteral("旧版存档已升级到 v5：余额、外观和未完成订单已保留；"
                            "v2 中已通关第三关的进度会开放第四关。"),
+            false);
+    } else if (loaded.migratedFromV4) {
+        sorting_->setMessage(
+            QStringLiteral("旧版存档已升级到 v5：原有短句、装备与未交货配置已保留。"),
             false);
     }
 }
@@ -181,6 +185,7 @@ void MainWindow::startOrderInternal(int level, bool show, bool save) {
     pendingPurchase_.reset();
     pendingEquip_.reset();
     pendingPurchaseItem_.clear();
+    pendingPurchaseText_.clear();
     desk_->hideSwitchPrompt();
     desk_->setMessage(QString());
 
@@ -354,32 +359,44 @@ void MainWindow::finishDelivery() {
 
 ShowArrangement MainWindow::buildArrangement() const {
     std::vector<FireworkShape> shapes;
+    std::vector<QString> texts;
     if (session_ != nullptr) {
         for (Color color : session_->completionOrder()) {
             const int tube = session_->completedTubeFor(color);
             FireworkShape shape =
                 tube >= 0 ? session_->tubeShape(tube) : FireworkShape::Default;
+            QString text;
             if (shape == FireworkShape::Default) {
                 shape = isEquipped(progress_, kSakuraItemId) ? FireworkShape::Sakura :
                         isEquipped(progress_, kStarItemId) ? FireworkShape::Star
                                                            : FireworkShape::Circle;
             }
+            if (isTextShape(shape)) {
+                const std::string style =
+                    shape == FireworkShape::Letter ? kLetterItemId : kTextItemId;
+                const std::string phrase = tube >= 0 ? session_->tubeText(tube)
+                                                     : std::string();
+                if (!ownsTextPhrase(progress_, style, phrase)) {
+                    shape = FireworkShape::Circle;
+                } else {
+                    text = QString::fromStdString(phrase);
+                }
+            }
             if (shape != FireworkShape::Circle && !ownsItem(progress_, shapeCode(shape))) {
                 shape = FireworkShape::Circle;
+                text.clear();
             }
             shapes.push_back(shape);
+            texts.push_back(isTextShape(shape) ? text : QString());
         }
     }
 
-    const QString text = ownsItem(progress_, kTextItemId)
-                             ? QString::fromStdString(progress_.customText)
-                             : QString();
     const bool lakeside = isEquipped(progress_, kLakeItemId);
     const unsigned int seed = QRandomGenerator::global()->generate();
-    return planShow(session_ != nullptr ? session_->completionOrder()
-                                        : std::vector<Color>(),
-                    shapes, text, lakeside, seed, QString::fromStdString(progress_.letterText),
-                    isEquipped(progress_, kFestivalItemId));
+    return planShowWithTexts(session_ != nullptr ? session_->completionOrder()
+                                                 : std::vector<Color>(),
+                             shapes, texts, lakeside, seed,
+                             isEquipped(progress_, kFestivalItemId));
 }
 
 QString MainWindow::nextOrderLabel(int level) const {
@@ -432,7 +449,6 @@ void MainWindow::handleAbandon() {
     sorting_->setSession(nullptr);
     autoSaveRun();
     showHistory();
-    desk_->setMessage(QStringLiteral("已放弃本单"), false);
 }
 
 std::optional<RunSnapshot> MainWindow::currentRunSnapshot() const {
@@ -468,11 +484,10 @@ void MainWindow::applyLoadout() {
     loadout.sakuraEquipped = isEquipped(progress_, kSakuraItemId);
     loadout.letter = ownsItem(progress_, kLetterItemId);
     loadout.letterFirst = isEquipped(progress_, kLetterItemId);
-    loadout.letterText = QString::fromStdString(progress_.letterText);
     loadout.starOwned = ownsItem(progress_, kStarItemId);
     loadout.starEquipped = isEquipped(progress_, kStarItemId);
     loadout.textOwned = ownsItem(progress_, kTextItemId);
-    loadout.customText = QString::fromStdString(progress_.customText);
+    loadout.textPhrases = progress_.textPhrases;
     sorting_->setLoadout(loadout);
 
     SortingBoardWidget* board = sorting_->board();
@@ -484,8 +499,11 @@ void MainWindow::applyLoadout() {
 }
 
 void MainWindow::handlePurchase(const QString& itemId, const QString& customText) {
+    const QString phrase =
+        QString::fromStdString(trimCustomText(customText.toStdString()));
     if (pendingPurchase_) {
-        if (pendingPurchaseItem_ == itemId) {
+        if (pendingPurchaseItem_ == itemId &&
+            pendingPurchaseText_ == phrase) {
             attemptPurchaseSave();
         } else {
             shop_->setMessage(
@@ -500,10 +518,12 @@ void MainWindow::handlePurchase(const QString& itemId, const QString& customText
     }
 
     const PurchaseEvaluation evaluation =
-        evaluatePurchase(progress_, itemId.toStdString(), customText.toStdString());
+        evaluatePurchase(progress_, itemId.toStdString(), phrase.toStdString());
     if (!evaluation.ok()) {
         const ShopItem* item = findShopItem(itemId.toStdString());
-        if (evaluation.error == PurchaseError::AlreadyOwned) {
+        if (evaluation.error == PurchaseError::AlreadyCollected) {
+            shop_->setMessage(QStringLiteral("这句短句已收藏，不会重复扣款。"), false);
+        } else if (evaluation.error == PurchaseError::AlreadyOwned) {
             shop_->setMessage(QStringLiteral("这件商品已经拥有，不会重复扣款。"), false);
         } else if (evaluation.error == PurchaseError::InsufficientFunds && item) {
             shop_->setMessage(
@@ -520,7 +540,7 @@ void MainWindow::handlePurchase(const QString& itemId, const QString& customText
         return;
     }
 
-    if ((itemId == QLatin1String(kTextItemId) || itemId == QLatin1String(kLetterItemId)) && !hasDisplayableTextOutline(customText)) {
+    if (isTextItem(itemId.toStdString()) && !hasDisplayableTextOutline(phrase)) {
         shop_->setMessage(
             QStringLiteral("文字烟花需要 1–6 个可显示的字，请修改后再购买。"), true);
         return;
@@ -528,6 +548,7 @@ void MainWindow::handlePurchase(const QString& itemId, const QString& customText
 
     pendingPurchase_ = evaluation.candidate;
     pendingPurchaseItem_ = itemId;
+    pendingPurchaseText_ = phrase;
     attemptPurchaseSave();
 }
 
@@ -542,9 +563,12 @@ void MainWindow::attemptPurchaseSave() {
     }
 
     const QString itemId = pendingPurchaseItem_;
+    const QString phrase = pendingPurchaseText_;
+    const bool textPurchase = isTextItem(itemId.toStdString());
     progress_ = *pendingPurchase_;
     pendingPurchase_.reset();
     pendingPurchaseItem_.clear();
+    pendingPurchaseText_.clear();
     pendingRunSave_.reset();
 
     applyLoadout();
@@ -553,8 +577,8 @@ void MainWindow::attemptPurchaseSave() {
 
     if (itemId == QLatin1String(kStarItemId)) {
         shop_->playStarPreview();
-    } else if ((itemId == QLatin1String(kTextItemId) || itemId == QLatin1String(kLetterItemId))) {
-        shop_->playTextPreview(itemId.toStdString());
+    } else if (textPurchase) {
+        shop_->playTextPreview(itemId.toStdString(), phrase);
     }
 }
 

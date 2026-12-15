@@ -261,7 +261,7 @@ QString applicationStyleSheet() {
             background-color: #3a1c18;
             border: 1px solid #7a352c;
         }
-        QLabel#sortingSaveError, QLabel#deskSaveError {
+        QLabel#sortingSaveError, QLabel#shopSaveError, QLabel#deskSaveError {
             color: #ffd9d3;
             background-color: #3a1c18;
             border: 1px solid #7a352c;

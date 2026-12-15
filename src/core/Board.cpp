@@ -124,6 +124,10 @@ std::optional<FireworkShape> shapeFromCode(const std::string& code) {
     return std::nullopt;
 }
 
+bool isTextShape(FireworkShape shape) {
+    return shape == FireworkShape::Text || shape == FireworkShape::Letter;
+}
+
 bool BoardState::operator==(const BoardState& other) const {
     return tubes == other.tubes && completionOrder == other.completionOrder;
 }
@@ -164,6 +168,7 @@ void SortingSession::resetState() {
     history_.clear();
     moves_.clear();
     tubeShapes_.clear();
+    tubeTexts_.clear();
     selected_ = -1;
     delivered_ = false;
     locked_ = false;
@@ -331,6 +336,7 @@ bool SortingSession::restart() {
     history_.clear();
     moves_.clear();
     tubeShapes_.clear();
+    tubeTexts_.clear();
     selected_ = -1;
     // Restart returns to the preparation phase but keeps the selected
     // challenges so they can be edited before the next first pick.
@@ -471,14 +477,23 @@ void SortingSession::refreshClock() {
     }
 }
 
-bool SortingSession::setTubeShape(int tubeIndex, FireworkShape shape) {
+bool SortingSession::setTubeShape(int tubeIndex, FireworkShape shape,
+                                  const std::string& text) {
     if (delivered_ || !isTubeComplete(tubeIndex)) {
         return false;
     }
     if (shape == FireworkShape::Default) {
         tubeShapes_.erase(tubeIndex);
+        tubeTexts_.erase(tubeIndex);
+    } else if (isTextShape(shape)) {
+        if (text.empty()) {
+            return false;
+        }
+        tubeShapes_[tubeIndex] = shape;
+        tubeTexts_[tubeIndex] = text;
     } else {
         tubeShapes_[tubeIndex] = shape;
+        tubeTexts_.erase(tubeIndex);
     }
     return true;
 }
@@ -486,6 +501,12 @@ bool SortingSession::setTubeShape(int tubeIndex, FireworkShape shape) {
 FireworkShape SortingSession::tubeShape(int tubeIndex) const {
     const auto found = tubeShapes_.find(tubeIndex);
     return found == tubeShapes_.end() ? FireworkShape::Default : found->second;
+}
+
+const std::string& SortingSession::tubeText(int tubeIndex) const {
+    static const std::string empty;
+    const auto found = tubeTexts_.find(tubeIndex);
+    return found == tubeTexts_.end() ? empty : found->second;
 }
 
 int SortingSession::completedTubeFor(Color color) const {
@@ -501,7 +522,16 @@ int SortingSession::completedTubeFor(Color color) const {
 void SortingSession::pruneTubeShapes() {
     for (auto it = tubeShapes_.begin(); it != tubeShapes_.end();) {
         if (!isTubeComplete(it->first)) {
+            const int tube = it->first;
             it = tubeShapes_.erase(it);
+            tubeTexts_.erase(tube);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = tubeTexts_.begin(); it != tubeTexts_.end();) {
+        if (tubeShapes_.find(it->first) == tubeShapes_.end()) {
+            it = tubeTexts_.erase(it);
         } else {
             ++it;
         }
@@ -528,6 +558,7 @@ bool SortingSession::restoreRun(const RunSnapshot& snapshot) {
     history_.clear();
     moves_.clear();
     tubeShapes_.clear();
+    tubeTexts_.clear();
     selected_ = -1;
     clock_.reset();
     paused_ = false;
@@ -543,6 +574,7 @@ bool SortingSession::restoreRun(const RunSnapshot& snapshot) {
         history_.clear();
         moves_.clear();
         tubeShapes_.clear();
+        tubeTexts_.clear();
         selected_ = -1;
         return false;
     }
@@ -559,7 +591,16 @@ bool SortingSession::restoreRun(const RunSnapshot& snapshot) {
         if (!isTubeComplete(record.tube)) {
             return false;
         }
-        tubeShapes_[record.tube] = record.shape;
+        if (isTextShape(record.shape)) {
+            if (record.text.empty()) {
+                continue;
+            }
+            tubeShapes_[record.tube] = record.shape;
+            tubeTexts_[record.tube] = record.text;
+        } else {
+            tubeShapes_[record.tube] = record.shape;
+            tubeTexts_.erase(record.tube);
+        }
     }
 
     clock_.restoreElapsedMs(snapshot.elapsedMs);
@@ -577,8 +618,11 @@ RunSnapshot SortingSession::snapshot() const {
     snapshot.moves = moves_;
     snapshot.tubeShapes.reserve(tubeShapes_.size());
     for (const auto& entry : tubeShapes_) {
+        const auto text = tubeTexts_.find(entry.first);
         snapshot.tubeShapes.push_back(
-            TubeShapeRecord{entry.first, entry.second});
+            TubeShapeRecord{entry.first, entry.second,
+                            text == tubeTexts_.end() ? std::string()
+                                                     : text->second});
     }
     return snapshot;
 }

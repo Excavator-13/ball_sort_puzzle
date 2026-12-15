@@ -87,6 +87,13 @@ void setChallengeStatus(QLabel* label, const QString& text, const QString& state
 
 }  // namespace
 
+const std::vector<std::string>& SortingPage::Loadout::phrasesFor(
+    const std::string& id) const {
+    static const std::vector<std::string> empty;
+    const auto found = textPhrases.find(id);
+    return found == textPhrases.end() ? empty : found->second;
+}
+
 SortingPage::SortingPage(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("sortingPage"));
     buildUi();
@@ -369,10 +376,10 @@ void SortingPage::setLoadout(const Loadout& loadout) {
     const bool same = loadout_.sakura == loadout.sakura && loadout_.letter == loadout.letter &&
                       loadout_.sakuraEquipped == loadout.sakuraEquipped &&
                       loadout_.letterFirst == loadout.letterFirst &&
-                      loadout_.letterText == loadout.letterText && loadout_.starOwned == loadout.starOwned &&
+                      loadout_.starOwned == loadout.starOwned &&
                       loadout_.starEquipped == loadout.starEquipped &&
                       loadout_.textOwned == loadout.textOwned &&
-                      loadout_.customText == loadout.customText;
+                      loadout_.textPhrases == loadout.textPhrases;
     loadout_ = loadout;
     if (!same) {
         // Badges depend on owned shapes and on the default shape.
@@ -583,7 +590,9 @@ void SortingPage::refreshBadges() {
         auto shape = session_->tubeShape(tube);
         if (shape == FireworkShape::Default) shape = loadout_.defaultShape();
         FireworkShot shot{session_->tubes()[tube].front(), shape, {}};
-        if (shot.lettering()) shot.text = shape == FireworkShape::Letter ? loadout_.letterText : loadout_.customText;
+        if (shot.lettering()) {
+            shot.text = QString::fromStdString(session_->tubeText(tube));
+        }
         badge->setIcon(thumbnail(shot));
         badge->setIconSize(QSize(40,32));
         badge->setToolTip(shapeName(shape) + " " + shot.text);
@@ -605,61 +614,228 @@ void SortingPage::openPalette(int tube) {
     all->setObjectName("applyAll");
     auto* grid = new QGridLayout;
     layout->addLayout(grid);
+
+    const Color tubeColor = session_->tubes()[tube].front();
+    struct PaletteState {
+        FireworkShape applied = FireworkShape::Default;
+        FireworkShape browsingText = FireworkShape::Default;
+        QString currentText;
+        std::map<int, QPushButton*> styleButtons;
+    };
+    auto state = std::make_shared<PaletteState>();
+    state->applied = session_->tubeShape(tube);
+    if (state->applied == FireworkShape::Default) {
+        state->applied = loadout_.defaultShape();
+    }
+    state->currentText = QString::fromStdString(session_->tubeText(tube));
+    state->browsingText =
+        isTextShape(state->applied) ? state->applied : FireworkShape::Default;
+
     std::vector<FireworkShape> choices{FireworkShape::Circle};
     if (loadout_.starOwned) choices.push_back(FireworkShape::Star);
     if (loadout_.sakura) choices.push_back(FireworkShape::Sakura);
-    if (loadout_.letter && loadout_.letterFirst) choices.push_back(FireworkShape::Letter);
-    if (loadout_.textOwned) choices.push_back(FireworkShape::Text);
-    if (loadout_.letter && !loadout_.letterFirst) choices.push_back(FireworkShape::Letter);
-    auto apply = [this, panel, all, tube, choices](FireworkShape shape, bool shuffle) {
+    const auto addTextChoice = [&](FireworkShape shape, bool owned) {
+        if (owned) {
+            choices.push_back(shape);
+        }
+    };
+    if (loadout_.letter && loadout_.letterFirst)
+        addTextChoice(FireworkShape::Letter, loadout_.letter);
+    addTextChoice(FireworkShape::Text, loadout_.textOwned);
+    if (loadout_.letter && !loadout_.letterFirst)
+        addTextChoice(FireworkShape::Letter, loadout_.letter);
+
+    const auto styleId = [](FireworkShape shape) -> const char* {
+        return shape == FireworkShape::Letter ? kLetterItemId : kTextItemId;
+    };
+    const auto makeShot = [tubeColor](FireworkShape shape, const QString& text) {
+        FireworkShot shot{tubeColor, shape, {}};
+        if (shot.lettering()) shot.text = text;
+        return shot;
+    };
+
+    std::vector<FireworkShape> randomChoices;
+    for (FireworkShape shape : choices) {
+        if (isTextShape(shape) && loadout_.phrasesFor(styleId(shape)).empty()) {
+            continue;
+        }
+        randomChoices.push_back(shape);
+    }
+
+    auto apply = [this, panel, all, tube, randomChoices,
+                  styleId](FireworkShape shape, const std::string& phrase,
+                           bool shuffle) {
         for (int target : configTubes_) {
-            if (shuffle || all->isChecked() || target == tube)
-                session_->setTubeShape(target, shuffle ?
-                    choices[QRandomGenerator::global()->bounded(int(choices.size()))] : shape);
+            if (shuffle) {
+                FireworkShape pick =
+                    randomChoices[QRandomGenerator::global()->bounded(
+                        int(randomChoices.size()))];
+                std::string pickPhrase;
+                if (isTextShape(pick)) {
+                    const auto& phrases = loadout_.phrasesFor(styleId(pick));
+                    if (phrases.empty()) {
+                        pick = FireworkShape::Circle;
+                    } else {
+                        pickPhrase = phrases[QRandomGenerator::global()->bounded(
+                            int(phrases.size()))];
+                    }
+                }
+                session_->setTubeShape(target, pick, pickPhrase);
+            } else if (all->isChecked() || target == tube) {
+                session_->setTubeShape(target, shape, phrase);
+            }
         }
         panel->close();
         refreshBadges();
         emit runChanged();
     };
+
+    auto* phraseScroll = new QScrollArea(panel);
+    phraseScroll->setObjectName("phraseScroll");
+    phraseScroll->setWidgetResizable(true);
+    phraseScroll->setFrameShape(QFrame::NoFrame);
+    phraseScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    phraseScroll->setMaximumHeight(150);
+    phraseScroll->setStyleSheet(
+        QStringLiteral("QScrollArea { background: transparent; border: none; } "
+                       "QScrollArea > QWidget > QWidget { background: transparent; }"));
+    auto* phraseContent = new QWidget();
+    auto* phraseLayout = new QVBoxLayout(phraseContent);
+    phraseLayout->setContentsMargins(0, 0, 0, 0);
+    phraseLayout->setSpacing(4);
+    phraseScroll->setWidget(phraseContent);
+    phraseScroll->hide();
+    layout->addWidget(phraseScroll);
+
+    auto placePanel = [panel, badge]() {
+        panel->adjustSize();
+        QWidget* host = badge->window();
+        auto pos = host->mapFromGlobal(
+            badge->mapToGlobal(QPoint(0, badge->height())));
+        pos.setX(std::clamp(pos.x(), 0,
+                            std::max(0, host->width() - panel->width())));
+        pos.setY(std::clamp(pos.y(), 0,
+                            std::max(0, host->height() - panel->height())));
+        panel->move(host->mapToGlobal(pos));
+    };
+
+    const auto updateStyleChecks = [state](FireworkShape active) {
+        for (auto& entry : state->styleButtons) {
+            entry.second->setChecked(entry.first == int(active));
+        }
+    };
+
+    std::function<void(FireworkShape)> rebuildPhrases;
+    rebuildPhrases = [this, state, apply, panel, preview, phraseScroll,
+                      phraseLayout, placePanel, styleId, makeShot](
+                         FireworkShape style) {
+        while (QLayoutItem* item = phraseLayout->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        const auto& phrases = loadout_.phrasesFor(styleId(style));
+        if (phrases.empty()) {
+            auto* empty = new QLabel(QStringLiteral("尚未收藏短句"));
+            empty->setStyleSheet(QStringLiteral("color:#b9a08d; font-size:12px;"));
+            phraseLayout->addWidget(empty);
+            phraseScroll->show();
+            placePanel();
+            return;
+        }
+        const QString appliedPhrase =
+            style == state->applied ? state->currentText : QString();
+        for (int index = 0; index < static_cast<int>(phrases.size()); ++index) {
+            const QString phrase = QString::fromStdString(phrases[static_cast<std::size_t>(index)]);
+            const FireworkShot shot = makeShot(style, phrase);
+            auto* button = new ChoiceButton(phrase);
+            button->setObjectName(QString("phraseButton%1").arg(index));
+            button->setIcon(thumbnail(shot));
+            button->setIconSize(QSize(34, 28));
+            button->setCheckable(true);
+            button->setChecked(style == state->applied &&
+                               phrase == appliedPhrase);
+            button->preview = [preview, shot] {
+                preview->playSingle(shot.color, shot.shape, shot.text);
+            };
+            connect(button, &QPushButton::clicked, panel,
+                    [apply, style, phrase] {
+                        apply(style, phrase.toStdString(), false);
+                    });
+            phraseLayout->addWidget(button);
+        }
+        phraseScroll->show();
+        placePanel();
+    };
+
     int index = 0;
     for (auto shape : choices) {
-        FireworkShot shot{session_->tubes()[tube].front(), shape, {}};
-        if (shot.lettering()) shot.text = shape == FireworkShape::Letter ? loadout_.letterText : loadout_.customText;
-        auto* button = new ChoiceButton(shapeName(shape) + (shot.lettering() ? " · " + shot.text : QString()));
+        const bool text = isTextShape(shape);
+        QString previewPhrase;
+        if (text) {
+            const auto& phrases = loadout_.phrasesFor(styleId(shape));
+            if (!phrases.empty()) {
+                previewPhrase = QString::fromStdString(phrases.front());
+                if (shape == state->applied && !state->currentText.isEmpty() &&
+                    std::find(phrases.begin(), phrases.end(),
+                              state->currentText.toStdString()) != phrases.end()) {
+                    previewPhrase = state->currentText;
+                }
+            }
+        }
+        const FireworkShot shot = makeShot(shape, previewPhrase);
+        auto* button = new ChoiceButton(
+            shapeName(shape) + (text ? " · " + previewPhrase : QString()));
         button->setObjectName(QString("choice%1").arg(int(shape)));
         button->setIcon(thumbnail(shot));
         button->setIconSize(QSize(38,32));
         button->setCheckable(true);
-        button->setChecked(badge->property("shape").toInt() == int(shape));
-        if (button->isChecked()) preview->showStatic(ShowArrangement{{shot}});
-        button->preview = [preview,shot] { preview->playSingle(shot.color, shot.shape, shot.text); };
-        connect(button, &QPushButton::clicked, panel, [apply,shape] { apply(shape,false); });
+        button->setChecked(state->applied == shape);
+        button->preview = [preview, shot] {
+            preview->playSingle(shot.color, shot.shape, shot.text);
+        };
+        connect(button, &QPushButton::clicked, panel,
+                [state, updateStyleChecks, rebuildPhrases, apply, preview,
+                 shape, text, previewPhrase, tubeColor] {
+                    if (!text) {
+                        apply(shape, std::string(), false);
+                        return;
+                    }
+                    state->browsingText = shape;
+                    updateStyleChecks(shape);
+                    rebuildPhrases(shape);
+                    preview->playSingle(tubeColor, shape, previewPhrase);
+                });
+        state->styleButtons[int(shape)] = button;
         grid->addWidget(button,index/2,index%2);
         ++index;
+    }
+    preview->showStatic(
+        ShowArrangement{{makeShot(state->applied, state->currentText)}});
+    if (isTextShape(state->browsingText)) {
+        rebuildPhrases(state->browsingText);
     }
     auto* actions = new QHBoxLayout;
     layout->addLayout(actions);
     auto* follow = new QPushButton("跟随默认");
     follow->setObjectName("followDefault");
     actions->addWidget(follow);
-    connect(follow, &QPushButton::clicked, panel, [apply] { apply(FireworkShape::Default,false); });
+    connect(follow, &QPushButton::clicked, panel,
+            [apply] { apply(FireworkShape::Default, std::string(), false); });
     if (session_->canDeliver()) {
         actions->addWidget(all);
         auto* random = new QPushButton("随机搭配");
         random->setObjectName("shuffle");
         actions->addWidget(random);
-        connect(random, &QPushButton::clicked, panel, [apply] { apply(FireworkShape::Circle,true); });
+        connect(random, &QPushButton::clicked, panel,
+                [apply] { apply(FireworkShape::Circle, std::string(), true); });
     } else all->hide();
     auto* cancel = new QPushButton("取消");
+    cancel->setObjectName("paletteCancelButton");
     actions->addWidget(cancel);
     connect(cancel, &QPushButton::clicked, panel, &QWidget::close);
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), panel), &QShortcut::activated,
             panel, &QWidget::close);
-    panel->adjustSize();
-    auto pos = window()->mapFromGlobal(badge->mapToGlobal(QPoint(0,badge->height())));
-    pos.setX(std::clamp(pos.x(),0,std::max(0,window()->width()-panel->width())));
-    pos.setY(std::clamp(pos.y(),0,std::max(0,window()->height()-panel->height())));
-    panel->move(window()->mapToGlobal(pos));
+    placePanel();
     panel->show();
 }
 

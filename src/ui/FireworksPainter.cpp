@@ -119,12 +119,32 @@ ShowArrangement planShow(const std::vector<fireworks::Color>& colors,
                          const std::vector<fireworks::FireworkShape>& shapes,
                          const QString& customText, bool lakeside,
                          unsigned int seed, const QString& letter, bool festival) {
+    std::vector<QString> texts;
+    texts.reserve(colors.size());
+    for (std::size_t index = 0; index < colors.size(); ++index) {
+        const FireworkShape shape =
+            index < shapes.size() ? shapes[index] : FireworkShape::Circle;
+        if (shape == FireworkShape::Text) {
+            texts.push_back(customText);
+        } else if (shape == FireworkShape::Letter) {
+            texts.push_back(letter);
+        } else {
+            texts.push_back(QString());
+        }
+    }
+    return planShowWithTexts(colors, shapes, texts, lakeside, seed, festival);
+}
+
+ShowArrangement planShowWithTexts(
+    const std::vector<fireworks::Color>& colors,
+    const std::vector<fireworks::FireworkShape>& shapes,
+    const std::vector<QString>& texts, bool lakeside, unsigned int seed,
+    bool festival) {
     ShowArrangement arrangement;
     arrangement.lakeside = lakeside;
     arrangement.festival = festival;
 
     std::mt19937 rng(seed);
-    const bool hasText = !customText.isEmpty();
     for (std::size_t index = 0; index < colors.size(); ++index) {
         FireworkShot shot;
         shot.color = colors[index];
@@ -133,12 +153,15 @@ ShowArrangement planShow(const std::vector<fireworks::Color>& colors,
         if (shape == FireworkShape::Default) {
             shape = FireworkShape::Circle;
         }
-        if (shape == FireworkShape::Text && !hasText) {
+        const QString text =
+            index < texts.size() ? texts[index] : QString();
+        if ((shape == FireworkShape::Text ||
+             shape == FireworkShape::Letter) &&
+            text.isEmpty()) {
             shape = FireworkShape::Circle;
         }
-        if (shape == FireworkShape::Letter && letter.isEmpty()) shape = FireworkShape::Circle;
         shot.shape = shape;
-        if (shot.lettering()) shot.text = shape == FireworkShape::Letter ? letter : customText;
+        if (shot.lettering()) shot.text = text;
         shot.effectSeed = rng();
         shot.startMs = 0;
         if (index) {
