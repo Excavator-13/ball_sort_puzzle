@@ -133,11 +133,9 @@ const BurstTargets& FireworksWidget::targetsFor(int index,
         return empty;
     }
     Cache& cache = caches_[static_cast<std::size_t>(index)];
-    const QSizeF canvas(geometry.canvas.size());
-    if (!cache.built || cache.canvas != canvas) {
-        cache.targets = buildTargets(arrangement_.shots[static_cast<std::size_t>(index)],
-                                     geometry);
-        cache.canvas = canvas;
+    if (!cache.built || cache.dpr != devicePixelRatioF()) {
+        cache.dpr = devicePixelRatioF();
+        cache.targets = buildTargets(arrangement_.shots[index], geometry, cache.dpr);
         cache.built = true;
     }
     return cache.targets;
@@ -166,8 +164,10 @@ void FireworksWidget::tick() {
         ++nextBurst_;
     }
 
-    const qint64 lastStart = arrangement_.shots.back().startMs;
-    if (elapsed >= lastStart + kShotDurationMs) {
+    if (std::all_of(arrangement_.shots.begin(), arrangement_.shots.end(),
+                    [elapsed](const auto& shot) {
+                        return elapsed >= shot.startMs + shot.durationMs();
+                    })) {
         stopPlayback();
         emit sequenceFinished();
     }
@@ -207,26 +207,37 @@ void FireworksWidget::paintEvent(QPaintEvent*) {
 
     for (int index = 0; index < count; ++index) {
         const FireworkShot& shot = arrangement_.shots[static_cast<std::size_t>(index)];
-        const BurstGeometry geometry = geometryAt(index);
-        const BurstTargets& targets = targetsFor(index, geometry);
-
-        qreal progress = 0.0;
-        if (static_) {
-            progress = 0.55;
-        } else {
-            const qint64 start = shot.startMs;
-            const qint64 age = elapsed - start;
-            if (age < 0 || age >= kShotDurationMs) {
-                continue;
-            }
-            if (age < kShotRiseMs) {
-                paintRise(painter, geometry, shot);
-                continue;
-            }
-            progress = static_cast<qreal>(age - kShotRiseMs) /
-                       (kShotDurationMs - kShotRiseMs);
+        const int age = static_ ? 1175 : int(elapsed - shot.startMs);
+        if (age < 0 || age >= shot.durationMs()) continue;
+        auto& cache = caches_[index];
+        if (cache.geometry.canvas.size() != canvas.size()) {
+            cache.geometry = geometryAt(index);
+            cache.built = false;
         }
-
+        const auto& geometry = cache.geometry;
+        if (age < shot.riseMs()) {
+            auto rise = geometry;
+            if (shot.lettering()) {
+                const qreal bottom = arrangement_.lakeside ? rise.waterline : canvas.height();
+                rise.center.ry() += (bottom-rise.center.y())*(1-qreal(age)/shot.riseMs());
+                if (arrangement_.lakeside) {
+                    painter.save();
+                    painter.setClipRect(QRectF(0, bottom, width(), height()-bottom));
+                    painter.setOpacity(.38);
+                    painter.translate(0, bottom*1.38);
+                    painter.scale(1, -.38);
+                    paintRise(painter, rise, shot);
+                    painter.restore();
+                    painter.save();
+                    painter.setClipRect(QRectF(0, 0, width(), bottom));
+                }
+            }
+            paintRise(painter, rise, shot);
+            if (shot.lettering() && arrangement_.lakeside) painter.restore();
+            continue;
+        }
+        const auto& targets = targetsFor(index, geometry);
+        const qreal progress = static_ && !shot.lettering() ? .55 : shot.progress(age);
         paintBurst(painter, geometry, shot, targets, progress);
         if (arrangement_.lakeside) {
             paintReflection(painter, geometry, shot, targets, progress);

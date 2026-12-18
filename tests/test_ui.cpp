@@ -254,6 +254,118 @@ private slots:
     void shopEconomyLampAndPersistence();
     void customTextValidationAndCrossRunUse();
     void equipmentChangesApplyAndRevert();
+    void letteringStaysAtLaunch() {
+        FireworkShot shot;
+        shot.color = Color::Red;
+        for (auto style : {FireworkShape::Text, FireworkShape::Letter}) {
+            shot.shape = style;
+            for (double x : {.2, .8}) {
+                shot.x = x;
+                for (const auto& phrase : {QStringLiteral("你好"), QStringLiteral("夏夜烟花寄语")}) {
+                    shot.text = phrase;
+                    const auto g = burstGeometry(shot, {360, 220}, true);
+                    const auto bounds = buildTargets(shot, g).textPath.boundingRect();
+                    QVERIFY(g.canvas.contains(bounds));
+                    QVERIFY(QLineF(bounds.center(), g.center).length() < .01);
+                    if (phrase.size() == 2) {
+                        QCOMPARE(g.center.x(), x * 360);
+                        QVERIFY(bounds.height() < .8 * g.radius);
+                    }
+                }
+            }
+        }
+    }
+
+    void particleLettering() {
+        const QString phrase = QStringLiteral("夏夜烟花寄语");
+        std::vector<FireworkShape> styles(8, FireworkShape::Circle);
+        styles[2] = FireworkShape::Letter;
+        styles[3] = FireworkShape::Text;
+        const auto show = planShow(std::vector<Color>(8, Color::Red), styles,
+                                   phrase, true, 42, phrase);
+        QVERIFY(show.shots[3].startMs >= show.shots[2].startMs + 2600);
+        QVERIFY(show.shots[4].startMs > show.shots[3].startMs + 1800);
+        for (int scale : {1, 2}) {
+            QImage previous;
+            for (int index : {2, 3}) {
+                const auto& shot = show.shots[index];
+                const auto g = burstGeometry(shot, QSizeF(360, 220), true);
+                const auto t = buildTargets(shot, g, scale);
+                QCOMPARE(t.textPath.fillRule(), Qt::WindingFill);
+                QVERIFY(t.points.size() > 300);
+                auto single = shot;
+                single.text = QStringLiteral("田");
+                const auto one = buildTargets(single, g, scale);
+                QVERIFY(!one.points.empty());
+                QVERIFY(one.points != buildTargets(single, burstGeometry(single, {720,440}, true), scale).points);
+                for (const auto* layout : {&one, &t}) {
+                    const auto box = layout->textPath.boundingRect();
+                    QVERIFY(g.canvas.contains(box));
+                    for (int y = box.top(); y < box.bottom(); y += 2)
+                        for (int x = box.left(); x < box.right(); x += 2) {
+                            const QPointF p(x,y);
+                            if (!layout->textPath.contains(p)) continue;
+                            QVERIFY(std::any_of(layout->points.begin(), layout->points.end(),
+                                [&](QPointF q) { return QLineF(p,q).length() < 2*layout->spacing; }));
+                        }
+                }
+                auto frame = [&](int age, const BurstTargets& targets) {
+                    QImage image(360*scale, 220*scale, QImage::Format_ARGB32_Premultiplied);
+                    image.setDevicePixelRatio(scale);
+                    image.fill(Qt::black);
+                    QPainter painter(&image);
+                    paintNightSky(painter, g.canvas);
+                    paintWater(painter, g);
+                    paintBurst(painter, g, shot, targets, shot.progress(age));
+                    paintReflection(painter, g, shot, targets, shot.progress(age));
+                    painter.end();
+                    return image;
+                };
+                const auto replay = buildTargets(shot, g, scale);
+                QElapsedTimer timer;
+                timer.start();
+                for (int age = 550; age <= 1800; age += 50)
+                    frame(age, t);
+                qInfo() << scale << index << "ms/frame" << timer.nsecsElapsed()/26e6;
+                for (int age : {550, 1175, 1800, 2200}) {
+                    const auto image = frame(age, t);
+                    QCOMPARE(image, frame(age, replay));
+                    QVERIFY(image != frame(2600, t));
+                    if (qEnvironmentVariableIsSet("CAPTURE_LETTERS"))
+                        QVERIFY(image.save(QString("lake-%1-%2-%3.png").arg(scale).arg(index).arg(age)));
+                }
+                QVERIFY(frame(550, t) != frame(1800, t));
+                QVERIFY(previous != frame(1175, t));
+                previous = frame(1175, t);
+            }
+        }
+        if (qEnvironmentVariableIsSet("CAPTURE_LETTERS")) {
+            FireworksWidget live;
+            live.resize(live.minimumSize());
+            live.show();
+            live.playArrangement(show);
+            QElapsedTimer clock;
+            clock.start();
+            for (int i : {2, 3}) {
+                for (int age : {570, 1175, 1770}) {
+                    QTest::qWait(show.shots[i].startMs + age - clock.elapsed());
+                    QVERIFY(live.grab().save(QString("mixed-%1-%2-%3.png")
+                        .arg(live.devicePixelRatioF()).arg(i).arg(age)));
+                }
+            }
+        }
+        auto early = show;
+        early.shots = {show.shots[2], show.shots[4]};
+        early.shots[0].startMs = 0;
+        early.shots[1].startMs = 500;
+        FireworksWidget widget;
+        QSignalSpy finished(&widget, &FireworksWidget::sequenceFinished);
+        widget.playArrangement(early);
+        QTest::qWait(2100);
+        QVERIFY(widget.isPlaying());
+        QVERIFY(finished.wait(1500));
+    }
+
     void festivalSchedule() {
         std::vector<Color> colors(8, Color::Red);
         std::vector<FireworkShape> shapes(8, FireworkShape::Sakura);
@@ -1972,10 +2084,9 @@ void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
         const auto targets = buildTargets(shot, geometry);
         QVERIFY(!targets.textPath.isEmpty());
         auto reference = targets;
-        reference.textPath.setFillRule(Qt::WindingFill);
-        for (int age : {320, 700, 1220}) {
-            const qreal progress = qreal(age - FireworksWidget::kShotRiseMs) /
-                (FireworksWidget::kShotDurationMs - FireworksWidget::kShotRiseMs);
+        reference.points.clear();
+        for (int age : {320, 550, 1220, 1800, 2200}) {
+            const qreal progress = shot.progress(age);
             auto render = [&](const BurstTargets& burst) {
                 QImage frame(canvas->size(), QImage::Format_ARGB32_Premultiplied);
                 frame.fill(Qt::black);
@@ -1985,7 +2096,8 @@ void UiWalkthroughTest::showClearsCanvasAfterDeliveryAndReplay() {
                 painter.end();
                 return frame;
             };
-            QCOMPARE(render(targets), render(reference));
+            QCOMPARE(render(reference), render(BurstTargets{}));
+            QVERIFY(render(targets) != render(reference));
         }
     };
     QSignalSpy finished(canvas, &FireworksWidget::sequenceFinished);
