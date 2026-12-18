@@ -576,7 +576,7 @@ QIcon thumbnail(const FireworkShot& shot) {
     QPainter painter(&image);
     auto geometry = burstGeometry(shot, image.size(), false, .40);
     const auto targets = buildTargets(shot, geometry);
-    paintBurst(painter, geometry, shot, targets, .48);
+    paintBurst(painter, geometry, shot, targets, shot.lettering() ? shot.progress(1175) : .48);
     if (!shot.lettering()) {
         painter.setPen(QPen(ballColor(shot.color).lighter(135), 5, Qt::SolidLine, Qt::RoundCap));
         painter.drawPoints(targets.points);

@@ -32,11 +32,7 @@ QPainterPath buildTextPath(const QString& text, const QRectF& area) {
 
     const qreal scale = std::min(area.width() / probeBounds.width(),
                                  area.height() / probeBounds.height());
-    QFont font = probeFont;
-    font.setPixelSize(std::max(8, static_cast<int>(100.0 * scale)));
-
-    QPainterPath path;
-    path.addText(0, 0, font, text);
+    QPainterPath path = QTransform::fromScale(scale, scale).map(probe);
     // Font contours can overlap within a stroke. Preserve their winding and counters.
     path.setFillRule(Qt::WindingFill);
     const QRectF bounds = path.boundingRect();
@@ -46,6 +42,14 @@ QPainterPath buildTextPath(const QString& text, const QRectF& area) {
     path.translate(area.center().x() - bounds.center().x(),
                    area.center().y() - bounds.center().y());
     return path;
+}
+
+QPainterPath letteringPath(const FireworkShot& shot, const BurstGeometry& geometry) {
+    const int length = std::clamp(int(shot.text.toUcs4().size()), 2, 6);
+    const qreal height = geometry.radius * (.78 + .08 * (length - 2));
+    QRectF area(0, 0, geometry.canvas.width() * .88, height);
+    area.moveCenter(geometry.center);
+    return buildTextPath(shot.text, area);
 }
 
 QVector<QPointF> starOutlinePoints(qreal radius, int count) {
@@ -182,7 +186,7 @@ ShowArrangement planShowWithTexts(
             if (index && std::abs(x - arrangement.shots.back().x) < .16) continue;
             qreal room = .48;
             for (const auto& old : arrangement.shots) {
-                if (shot.startMs - old.startMs < 1450)
+                if (shot.startMs - old.startMs < old.durationMs())
                     room = std::min(room, std::abs(old.x-x));
             }
             if (room > best) {
@@ -191,10 +195,13 @@ ShowArrangement planShowWithTexts(
             }
         }
         for (auto& old : arrangement.shots) {
-            if (shot.startMs - old.startMs >= 1450) continue;
+            if (shot.startMs - old.startMs >= old.durationMs()) continue;
             const auto separation = std::abs(shot.x-old.x);
             if (shot.lettering() || old.lettering()) {
-                if (separation < .48) shot.startMs = old.startMs + 1450;
+                // The phrase can span the sky. Only overlap with its falling tail.
+                const int clearMs = old.lettering() && !shot.lettering()
+                    ? old.holdEndMs + 1 : old.durationMs();
+                shot.startMs = std::max(shot.startMs, old.startMs + clearMs);
             } else {
                 const qreal scale = separation / .48;
                 old.scale = std::min(old.scale, scale);
@@ -235,6 +242,13 @@ BurstGeometry burstGeometry(const FireworkShot& shot, const QSizeF& canvas,
         minY = maxY = skyBottom / 2.0;
     }
 
+    // Reserve the full phrase before launch so the burst stays on its launch axis.
+    if (shot.lettering()) {
+        const qreal halfWidth = letteringPath(shot, geometry).boundingRect().width() / 2;
+        const qreal inset = std::min(width / 2, halfWidth + margin);
+        minX = std::max(minX, inset);
+        maxX = std::min(maxX, width - inset);
+    }
     QPointF center(shot.x * width, shot.y * height);
     center.setX(std::clamp(center.x(), minX, maxX));
     center.setY(std::clamp(center.y(), minY, maxY));
@@ -275,25 +289,65 @@ bool hasDisplayableTextOutline(const QString& text) {
 }
 
 BurstTargets buildTargets(const FireworkShot& shot,
-                          const BurstGeometry& geometry) {
+                          const BurstGeometry& geometry, qreal dpr) {
     BurstTargets targets;
     if (geometry.radius <= 0.0) {
         return targets;
     }
 
-    if (shot.lettering() && !shot.text.isEmpty()) {
-        const QRectF area(geometry.center.x() - geometry.radius * 0.86,
-                          geometry.center.y() - geometry.radius * 0.46,
-                          geometry.radius * 1.72, geometry.radius * 0.92);
-        targets.textPath = buildTextPath(shot.text, area);
-        if (!targets.textPath.isEmpty()) {
-            constexpr int kTextSamples = 132;
-            targets.points.reserve(kTextSamples);
-            for (int i = 0; i < kTextSamples; ++i) {
-                targets.points.append(
-                    targets.textPath.pointAtPercent(static_cast<qreal>(i) / kTextSamples));
+    if (shot.lettering()) {
+        targets.textPath = letteringPath(shot, geometry);
+        const QRectF bounds = targets.textPath.boundingRect();
+        if (bounds.isEmpty()) return targets;
+
+        // Each occupied cell contributes its nearest interior sample, even
+        // when a thin stroke misses the cell centre.
+        const qreal step = std::max(1.65 / dpr, bounds.height() / 31);
+        targets.spacing = step;
+        const int cols = qCeil(bounds.width() / step);
+        const int rows = qCeil(bounds.height() / step);
+        QImage mask(cols * 5, rows * 5, QImage::Format_ARGB32_Premultiplied);
+        mask.fill(Qt::transparent);
+        QPainter raster(&mask);
+        raster.scale(5 / step, 5 / step);
+        raster.translate(-bounds.topLeft());
+        raster.fillPath(targets.textPath, Qt::white);
+        raster.end();
+
+        std::mt19937 rng(shot.effectSeed);
+        std::uniform_real_distribution<> unit;
+        for (int y = 2; y < mask.height(); y += 5) {
+            for (int x = 2; x < mask.width(); x += 5) {
+                int best = 9;
+                QPointF sample;
+                for (int j = -2; j <= 2; ++j) {
+                    for (int i = -2; i <= 2; ++i) {
+                        const int distance = i*i + j*j;
+                        if (distance < best && mask.pixel(x+i, y+j)) {
+                            sample = QPointF(x+i+.5, y+j+.5);
+                            best = distance;
+                        }
+                    }
+                }
+                if (best == 9) continue;
+                targets.points.append(bounds.topLeft() + sample * (step / 5));
+                targets.motion.append(BurstTargets::Motion{
+                    unit(rng)*2*kPi, .65 + unit(rng)*.7, .65 + unit(rng)*.35});
             }
         }
+        targets.glow = QImage(32, 32, QImage::Format_ARGB32_Premultiplied);
+        targets.glow.fill(Qt::transparent);
+        QRadialGradient sprite(16, 16, 16);
+        QColor color = ballColor(shot.color);
+        sprite.setColorAt(0, shot.shape == FireworkShape::Text ? QColor(Qt::white)
+                                                             : color.lighter(145));
+        sprite.setColorAt(.27, color.lighter(115));
+        color.setAlpha(65);
+        sprite.setColorAt(.45, color);
+        color.setAlpha(0);
+        sprite.setColorAt(1, color);
+        QPainter(&targets.glow).fillRect(targets.glow.rect(), sprite);
+        return targets;
     }
 
     if (targets.points.isEmpty()) {
@@ -396,6 +450,55 @@ void paintRise(QPainter& painter, const BurstGeometry& geometry,
 void paintBurst(QPainter& painter, const BurstGeometry& geometry,
                 const FireworkShot& shot, const BurstTargets& targets,
                 qreal progress) {
+    if (shot.lettering()) {
+        if (targets.points.empty() || progress >= 1) return;
+        const qreal spread = clamp01(progress / shot.progress(shot.formedMs));
+        const qreal hold = shot.progress(shot.holdEndMs);
+        const qreal fall = clamp01((progress - hold) / (1 - hold));
+        const qreal opacity = painter.opacity();
+        const qreal radius = targets.spacing * 1.08;
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing);
+        for (int i = 0; i < targets.points.size(); ++i) {
+            const auto& m = targets.motion[i];
+            if (fall >= m.lifetime) continue;
+            const qreal light = .82 + .18 * std::sin(m.phase + progress*22*m.speed);
+            painter.setOpacity(opacity * light * (1 - fall/m.lifetime));
+            const qreal travel = 1 - std::pow(1 - spread, 2 + m.speed);
+            QPointF pos = geometry.center + (targets.points[i] - geometry.center)*travel;
+            pos += geometry.radius * QPointF(.24*fall*std::sin(m.phase),
+                                             .65*fall*fall*m.speed);
+            painter.drawImage(QRectF(pos.x()-radius, pos.y()-radius,
+                                     radius*2, radius*2), targets.glow);
+        }
+
+        const bool petals = shot.shape == FireworkShape::Letter;
+        const QRectF bounds = targets.textPath.boundingRect();
+        const qreal r = geometry.radius;
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(petals ? QColor(255, 164, 193) : QColor(255, 190, 74));
+        for (int i = 0; i < 30; ++i) {
+            const qreal phase = i*2.4 + shot.effectSeed%360;
+            const int flower = i / 5;
+            const qreal side = flower%2 ? 1 : -1;
+            const QPointF anchor(bounds.center().x() + (.4 - .4*(flower/2))*bounds.width(),
+                                 bounds.center().y() + side*(bounds.height()/2 + r*.22));
+            painter.save();
+            painter.setOpacity(opacity*spread*(1-fall)*(.8+.2*std::sin(phase+progress*14)));
+            painter.translate(geometry.center + (anchor-geometry.center)*spread +
+                r*QPointF(.25*fall*std::sin(phase), fall*fall*(.7+.3*std::cos(phase))));
+            painter.rotate(72*(i%5) + progress*50 + fall*i*12);
+            const qreal size = r*spread;
+            if (petals) {
+                painter.drawEllipse(QPointF(0, -size*.065), size*.032, size*.058);
+            } else {
+                painter.drawEllipse(QPointF(0, -size*.09), size*.014, size*.026);
+            }
+            painter.restore();
+        }
+        painter.restore();
+        return;
+    }
     const qreal easedProgress = clamp01(progress);
     const qreal eased = 1.0 - std::pow(1.0 - easedProgress, 3.0);
     const QColor base = ballColor(shot.color);
@@ -418,13 +521,6 @@ void paintBurst(QPainter& painter, const BurstGeometry& geometry,
                             geometry.radius * 0.55 + 26.0);
     }
 
-    if (!targets.textPath.isEmpty()) {
-        QColor glow = base.lighter(140);
-        glow.setAlphaF(0.38 * (1.0 - easedProgress));
-        painter.setPen(QPen(glow, 1.6));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(targets.textPath);
-    }
 
     // Faint radial guides make the shape readable while the sparks travel.
     const qreal rayAlpha = clamp01(0.20 * (1.0 - easedProgress * 1.2));
@@ -464,7 +560,7 @@ void paintBurst(QPainter& painter, const BurstGeometry& geometry,
                    shot.shape == FireworkShape::Star);
     }
 
-    if (shot.shape == FireworkShape::Sakura || shot.shape == FireworkShape::Letter) {
+    if (shot.shape == FireworkShape::Sakura) {
         painter.save();
         painter.setOpacity(painter.opacity() * clamp01(progress*5) * clamp01((1-progress)*4));
         painter.setBrush(QColor(255, 174, 198));
@@ -478,14 +574,6 @@ void paintBurst(QPainter& painter, const BurstGeometry& geometry,
             painter.drawEllipse(QPointF(), geometry.radius*.026, geometry.radius*.055);
             painter.restore();
         }
-        painter.restore();
-    }
-    if (!targets.textPath.isEmpty()) {
-        painter.save();
-        painter.setOpacity(painter.opacity()*clamp01(progress*10)*clamp01((1-progress)*8));
-        painter.setPen(QPen(QColor(15, 12, 36), 2.4));
-        painter.drawPath(targets.textPath);
-        painter.fillPath(targets.textPath, base.lighter(155));
         painter.restore();
     }
 
@@ -515,7 +603,7 @@ void paintReflection(QPainter& painter, const BurstGeometry& geometry,
     // Reflections in a lake are compressed towards the horizon instead of
     // mirrored one-to-one, otherwise a burst high in the sky would mirror far
     // below the visible water.
-    constexpr qreal kCompression = 0.55;
+    const qreal kCompression = shot.lettering() ? .38 : .55;
     painter.setOpacity(0.38);
     painter.translate(0, geometry.waterline * (1.0 + kCompression));
     painter.scale(1.0, -kCompression);

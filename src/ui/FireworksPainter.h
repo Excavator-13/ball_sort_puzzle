@@ -3,6 +3,7 @@
 #include "core/Board.h"
 
 #include <QPainterPath>
+#include <QImage>
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
@@ -27,6 +28,12 @@ struct FireworkShot {
     int startMs = -1;
     unsigned effectSeed = 0;
     qreal scale = 1;
+    static constexpr int formedMs = 550, holdEndMs = 1800;
+    int riseMs() const { return lettering() ? 200 : 190; }
+    int durationMs() const { return lettering() ? 2600 : 1450; }
+    qreal progress(int age) const {
+        return qreal(age - riseMs()) / (durationMs() - riseMs());
+    }
     bool lettering() const {
         return shape == fireworks::FireworkShape::Text || shape == fireworks::FireworkShape::Letter;
     }
@@ -50,6 +57,10 @@ struct BurstGeometry {
 struct BurstTargets {
     QVector<QPointF> points;
     QPainterPath textPath;
+    struct Motion { qreal phase, speed, lifetime; };
+    QVector<Motion> motion;
+    QImage glow;
+    qreal spacing = 1;
 };
 
 /// Builds a show from the completion order and the per-tube shapes.  A
@@ -72,7 +83,7 @@ BurstGeometry burstGeometry(const FireworkShot& shot, const QSizeF& canvas,
                             bool lakeside, qreal radiusFraction = 0.24);
 
 BurstTargets buildTargets(const FireworkShot& shot,
-                          const BurstGeometry& geometry);
+                          const BurstGeometry& geometry, qreal dpr = 1);
 
 void paintNightSky(QPainter& painter, const QRectF& canvas);
 void paintWater(QPainter& painter, const BurstGeometry& geometry);

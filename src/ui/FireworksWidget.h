@@ -57,7 +57,8 @@ protected:
 private:
     struct Cache {
         bool built = false;
-        QSizeF canvas;
+        BurstGeometry geometry;
+        qreal dpr = 0;
         BurstTargets targets;
     };
 
